@@ -1,0 +1,5 @@
+# Design & Foundational UI Component Ownership
+/design/ @kaizen-design-maintainers
+/client/src/components/ui/ @kaizen-design-maintainers
+/eslint.config.mjs @kaizen-design-maintainers
+/scripts/check-design-tokens.mjs @kaizen-design-maintainers

@@ -1,0 +1,183 @@
+import { useEffect, useState, type FormEvent, type ChangeEvent } from "react";
+import { Upload, RefreshCw } from "lucide-react";
+import { api, ApiError } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { Button } from "../components/ui/Button";
+import { Badge } from "../components/ui/Badge";
+import { useToast } from "../components/ui/Toast";
+import { LoadingState } from "../components/ui/LoadingState";
+
+export function ProfilePage() {
+  const { profile, refreshMe } = useAuth();
+  const { pushToast } = useToast();
+  const [form, setForm] = useState({
+    displayName: "",
+    bio: "",
+    codeforcesHandle: "",
+    codechefHandle: "",
+    leetcodeHandle: "",
+    githubUsername: "",
+  });
+  const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [uploading, setUploading] = useState(false);
+
+  useEffect(() => {
+    if (profile) {
+      setForm({
+        displayName: profile.displayName ?? "",
+        bio: profile.bio ?? "",
+        codeforcesHandle: profile.codeforcesHandle ?? "",
+        codechefHandle: profile.codechefHandle ?? "",
+        leetcodeHandle: profile.leetcodeHandle ?? "",
+        githubUsername: profile.githubUsername ?? "",
+      });
+    }
+  }, [profile]);
+
+  if (!profile) return <LoadingState label="Loading profile" />;
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await api(`/api/participants/${profile.id}`, {
+        method: "PUT",
+        body: JSON.stringify(form),
+      });
+      await refreshMe();
+      pushToast("Profile updated", "success");
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : "Update failed", "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSync = async () => {
+    setSyncing(true);
+    try {
+      await api(`/api/participants/${profile.id}/sync`, { method: "POST" });
+      pushToast("Platform sync completed", "success");
+    } catch (err) {
+      pushToast(err instanceof ApiError ? err.message : "Sync failed", "error");
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleAvatarUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("avatar", file);
+      const base = import.meta.env.VITE_API_URL ?? "";
+      const res = await fetch(`${base}/api/participants/${profile.id}/avatar`, {
+        method: "POST",
+        credentials: "include",
+        body: fd,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error ?? "Upload failed");
+      await refreshMe();
+      pushToast("Avatar uploaded to Cloudinary", "success");
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : "Avatar upload failed", "error");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-medium tracking-tight">My Participant Profile</h1>
+          <p className="font-mono text-xs text-[var(--text-muted)]">{profile.participantId}</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Badge>{profile.profileVerified ? "Verified" : "Unverified"}</Badge>
+          <Badge>{profile.auctionStatus}</Badge>
+        </div>
+      </div>
+
+      <div className="flex items-center gap-4 rounded-[var(--radius-lg)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
+        {profile.avatar ? (
+          <img
+            src={profile.avatar}
+            alt={profile.displayName}
+            className="h-14 w-14 rounded-full border border-[var(--border-hairline)] object-cover grayscale"
+          />
+        ) : (
+          <div className="flex h-14 w-14 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-secondary)] font-mono text-sm">
+            {profile.displayName.slice(0, 2)}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs font-medium hover:bg-[var(--bg-surface-secondary)]">
+            <Upload className="h-3.5 w-3.5" strokeWidth={1.5} />
+            <span>{uploading ? "Uploading..." : "Upload avatar (Cloudinary)"}</span>
+            <input type="file" accept="image/*" className="hidden" onChange={handleAvatarUpload} />
+          </label>
+          <Button variant="secondary" size="sm" onClick={handleSync} disabled={syncing}>
+            <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} />
+            <span>{syncing ? "Syncing..." : "Sync coding stats"}</span>
+          </Button>
+        </div>
+      </div>
+
+      <form
+        onSubmit={handleSave}
+        className="space-y-4 rounded-[var(--radius-lg)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6"
+      >
+        <div>
+          <label className="block text-xs font-medium text-[var(--text-secondary)]">Display name</label>
+          <input
+            type="text"
+            required
+            value={form.displayName}
+            onChange={(e) => setForm({ ...form, displayName: e.target.value })}
+            className="mt-1 h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-hairline)] px-3 text-sm focus:border-[var(--color-near-black)] focus:outline-none"
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium text-[var(--text-secondary)]">Bio</label>
+          <textarea
+            rows={3}
+            value={form.bio}
+            onChange={(e) => setForm({ ...form, bio: e.target.value })}
+            className="mt-1 w-full rounded-[var(--radius-md)] border border-[var(--border-hairline)] p-3 text-sm focus:border-[var(--color-near-black)] focus:outline-none"
+          />
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          {[
+            { key: "codeforcesHandle", label: "Codeforces handle" },
+            { key: "leetcodeHandle", label: "LeetCode username" },
+            { key: "codechefHandle", label: "CodeChef handle" },
+            { key: "githubUsername", label: "GitHub username" },
+          ].map((f) => (
+            <div key={f.key}>
+              <label className="block text-xs font-medium text-[var(--text-secondary)]">{f.label}</label>
+              <input
+                type="text"
+                value={form[f.key as keyof typeof form]}
+                onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
+                className="mt-1 h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-hairline)] px-3 font-mono text-sm focus:border-[var(--color-near-black)] focus:outline-none"
+              />
+            </div>
+          ))}
+        </div>
+
+        <div className="flex justify-end pt-2">
+          <Button type="submit" disabled={saving}>
+            {saving ? "Saving..." : "Save changes"}
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
+}

@@ -1,0 +1,32 @@
+:root {
+  /* Core Monochrome Palette */
+  --color-white: #FFFFFF;
+  --color-black: #000000;
+  --color-near-black: #111111;
+  --color-dark-grey: #222222;
+  --color-muted-grey: #888888;
+  --color-border-grey: #E5E5E5;
+  --color-light-grey: #F5F5F5;
+
+  /* Semantic Surfaces & Ink */
+  --bg-page: var(--color-white);
+  --bg-surface: var(--color-white);
+  --bg-surface-secondary: var(--color-light-grey);
+  --bg-surface-inverse: var(--color-near-black);
+
+  --text-primary: var(--color-near-black);
+  --text-secondary: var(--color-dark-grey);
+  --text-muted: var(--color-muted-grey);
+  --text-inverse: var(--color-white);
+
+  --border-hairline: var(--color-border-grey);
+  --border-strong: var(--color-near-black);
+
+  /* Minimal Semantic Feedback (strictly muted, never decorative) */
+  --status-success: #166534;
+  --status-success-bg: #F0FDF4;
+  --status-warning: #92400E;
+  --status-warning-bg: #FFFBEB;
+  --status-error: #991B1B;
+  --status-error-bg: #FEF2F2;
+}
