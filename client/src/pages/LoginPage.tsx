@@ -81,6 +81,34 @@ export function LoginPage() {
             Register profile
           </Link>
         </div>
+
+        {import.meta.env.DEV && (
+          <div className="mt-4 border-t border-[var(--border-hairline)] pt-4">
+            <div className="text-[11px] font-medium text-[var(--text-muted)]">
+              Dev seeded accounts (click to fill)
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {[
+                { label: "Admin", email: "admin@kaizen.local", pass: "ChangeMeAdmin123!" },
+                { label: "Owner #1", email: "owner1@kaizen.local", pass: "OwnerPass123!" },
+                { label: "Owner #2", email: "owner2@kaizen.local", pass: "OwnerPass123!" },
+                { label: "Player #1", email: "player1@kaizen.local", pass: "PlayerPass123!" },
+              ].map((acc) => (
+                <Button
+                  key={acc.label}
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setEmail(acc.email);
+                    setPassword(acc.pass);
+                  }}
+                >
+                  {acc.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
