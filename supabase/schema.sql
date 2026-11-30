@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_role_active ON users(role, is_active);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower ON users (LOWER(email));
 
 CREATE TABLE IF NOT EXISTS participant_profiles (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -83,13 +84,15 @@ CREATE TABLE IF NOT EXISTS auctions (
   ends_at TIMESTAMPTZ,
   paused_remaining_ms INT,
   winner_id UUID REFERENCES users(id) ON DELETE SET NULL,
-  final_price INT,
+  final_price INT CHECK (final_price IS NULL OR final_price >= 0),
   queue_order INT NOT NULL DEFAULT 0,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_auctions_status_queue ON auctions(status, queue_order);
+CREATE INDEX IF NOT EXISTS idx_auctions_participant ON auctions(participant_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_auctions_participant_active ON auctions(participant_id) WHERE status IN ('CREATED', 'SCHEDULED', 'LIVE', 'PAUSED');
 
 CREATE TABLE IF NOT EXISTS bids (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -104,6 +107,7 @@ CREATE TABLE IF NOT EXISTS bids (
 );
 
 CREATE INDEX IF NOT EXISTS idx_bids_auction_time ON bids(auction_id, timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_bids_timestamp ON bids(timestamp DESC);
 
 CREATE TABLE IF NOT EXISTS wallet_transactions (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -154,3 +158,48 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_logs(timestamp DESC);
+
+-- Automatic updated_at timestamp triggers
+CREATE OR REPLACE FUNCTION update_updated_at_column()
+RETURNS TRIGGER AS $$
+BEGIN
+  NEW.updated_at = NOW();
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS set_updated_at_users ON users;
+CREATE TRIGGER set_updated_at_users
+  BEFORE UPDATE ON users
+  FOR EACH ROW
+  EXECUTE FUNCTION update_updated_at_column();
+
+DROP TRIGGER IF EXISTS set_updated_at_participant_profiles ON participant_profiles;
+CREATE TRIGGER set_updated_at_participant_profiles
+  BEFORE UPDATE ON participant_profiles
+  FOR EACH ROW
+  EXECUTE FUNCTION update_updated_at_column();
+
+DROP TRIGGER IF EXISTS set_updated_at_platform_stats ON platform_stats;
+CREATE TRIGGER set_updated_at_platform_stats
+  BEFORE UPDATE ON platform_stats
+  FOR EACH ROW
+  EXECUTE FUNCTION update_updated_at_column();
+
+DROP TRIGGER IF EXISTS set_updated_at_owner_wallets ON owner_wallets;
+CREATE TRIGGER set_updated_at_owner_wallets
+  BEFORE UPDATE ON owner_wallets
+  FOR EACH ROW
+  EXECUTE FUNCTION update_updated_at_column();
+
+DROP TRIGGER IF EXISTS set_updated_at_auctions ON auctions;
+CREATE TRIGGER set_updated_at_auctions
+  BEFORE UPDATE ON auctions
+  FOR EACH ROW
+  EXECUTE FUNCTION update_updated_at_column();
+
+DROP TRIGGER IF EXISTS set_updated_at_event_settings ON event_settings;
+CREATE TRIGGER set_updated_at_event_settings
+  BEFORE UPDATE ON event_settings
+  FOR EACH ROW
+  EXECUTE FUNCTION update_updated_at_column();
