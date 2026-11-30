@@ -3,7 +3,7 @@ import { connectDB, disconnectDB } from "./config/db.js";
 import { env } from "./config/env.js";
 import { createApp } from "./app.js";
 import { initSocket } from "./socket.js";
-import { startAuctionDeadlineTicker } from "./services/auctionEngine.js";
+import { startAuctionExpirationWorker } from "./workers/auction-expiration.worker.js";
 import { logger } from "./utils/logger.js";
 
 async function main() {
@@ -11,7 +11,7 @@ async function main() {
   const app = createApp();
   const httpServer = http.createServer(app);
   const io = initSocket(httpServer);
-  const ticker = startAuctionDeadlineTicker();
+  const expirationWorker = startAuctionExpirationWorker();
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {
@@ -19,7 +19,7 @@ async function main() {
     shuttingDown = true;
     logger.info("Graceful shutdown initiated", { signal });
 
-    clearInterval(ticker);
+    expirationWorker.stop();
     io.close();
     httpServer.close(async () => {
       try {

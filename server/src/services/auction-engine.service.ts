@@ -3,7 +3,7 @@ import { env } from "../config/env.js";
 import { AppError, ERROR_CODES } from "../utils/errors.js";
 import { addSeconds, getAuthoritativeServerTime } from "../utils/time.js";
 import { getEventSettings, recordAudit } from "./settingsService.js";
-import { settleWinningBid } from "./wallet.service.js";
+import { finalizeAuctionPlayer } from "./player-assignment.service.js";
 import { emitAuctionEvent } from "../socket.js";
 import { writeAuditLog } from "../repositories/auditRepository.js";
 import { insertWalletTransaction, lockWalletsInOrder } from "../repositories/walletRepository.js";
@@ -881,103 +881,6 @@ export async function cancelAuction(auctionId: string, actorId: string) {
 }
 
 export async function closeAuction(auctionId: string, actorId: string | null) {
-  const txResult = await withTransaction(async (tx) => {
-    const auction = await lockAuctionById(tx, auctionId);
-    if (!auction) throw new AppError("Auction not found", 404, ERROR_CODES.NOT_FOUND);
-    if (auction.status === "COMPLETED" || auction.status === "CANCELLED") {
-      return { auction, soldToName: null as string | null, changed: false };
-    }
-
-    let soldToName: string | null = null;
-    if (auction.current_bidder_id && auction.current_bid > 0) {
-      const winnerRes = await tx.query<{ name: string }>("SELECT name FROM users WHERE id = $1", [
-        auction.current_bidder_id,
-      ]);
-      soldToName = winnerRes.rows[0]?.name ?? "Owner";
-
-      await settleWinningBid({
-        tx,
-        winnerId: auction.current_bidder_id,
-        finalPrice: auction.current_bid,
-        participantId: auction.participant_id,
-        auctionId: auction.id,
-        actorId: actorId ?? auction.current_bidder_id,
-      });
-
-      await tx.query(
-        `UPDATE participant_profiles
-         SET auction_status = 'SOLD', owner_id = $1, acquired_price = $2, updated_at = NOW()
-         WHERE id = $3`,
-        [auction.current_bidder_id, auction.current_bid, auction.participant_id]
-      );
-
-      const updated = await tx.query<AuctionRow>(
-        `UPDATE auctions
-         SET status = 'COMPLETED', winner_id = $1, final_price = $2, paused_remaining_ms = NULL, updated_at = NOW()
-         WHERE id = $3
-         RETURNING *`,
-        [auction.current_bidder_id, auction.current_bid, auction.id]
-      );
-      return { auction: updated.rows[0], soldToName, changed: true };
-    }
-
-    await tx.query(
-      "UPDATE participant_profiles SET auction_status = 'UNSOLD', owner_id = NULL, acquired_price = 0, updated_at = NOW() WHERE id = $1",
-      [auction.participant_id]
-    );
-    const updated = await tx.query<AuctionRow>(
-      `UPDATE auctions
-       SET status = 'COMPLETED', winner_id = NULL, final_price = NULL, paused_remaining_ms = NULL, updated_at = NOW()
-       WHERE id = $1
-       RETURNING *`,
-      [auction.id]
-    );
-    return { auction: updated.rows[0], soldToName: null, changed: true };
-  });
-
-  const finalAuction = txResult.auction;
-  if (!txResult.changed) return finalAuction;
-
-  await recordAudit("AUCTION_CLOSED", actorId, "Auction", finalAuction.id, {
-    winnerId: finalAuction.winner_id,
-    finalPrice: finalAuction.final_price,
-  });
-
-  emitAuctionEvent("auction:closed", {
-    auctionId: finalAuction.id,
-    participantId: finalAuction.participant_id,
-    status: finalAuction.status,
-    winnerId: finalAuction.winner_id,
-    winnerName: txResult.soldToName,
-    finalPrice: finalAuction.final_price,
-  });
-  emitAuctionEvent("activity:event", {
-    type: finalAuction.winner_id ? "PARTICIPANT_ACQUIRED" : "AUCTION_ENDED",
-    message: finalAuction.winner_id
-      ? `Acquired by ${txResult.soldToName} for ${finalAuction.final_price} KP`
-      : "Auction ended with no bids (UNSOLD)",
-    auctionId: finalAuction.id,
-    timestamp: new Date().toISOString(),
-  });
-  if (finalAuction.winner_id) {
-    emitAuctionEvent("wallet:update", { ownerId: finalAuction.winner_id });
-  }
-  emitAuctionEvent("leaderboard:update", {});
-
-  return finalAuction;
-}
-
-export function startAuctionDeadlineTicker(): NodeJS.Timeout {
-  return setInterval(async () => {
-    try {
-      const { rows } = await query<{ id: string }>(
-        "SELECT id FROM auctions WHERE status = 'LIVE' AND ends_at <= NOW()"
-      );
-      for (const a of rows) {
-        await closeAuction(a.id, null);
-      }
-    } catch (err) {
-      console.error("Auction ticker error:", err);
-    }
-  }, 1000);
+  const result = await finalizeAuctionPlayer(auctionId, actorId);
+  return result.auction;
 }

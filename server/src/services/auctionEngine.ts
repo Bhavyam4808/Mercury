@@ -19,9 +19,9 @@ export {
   nextPlayerLifecycle,
   cancelAuction,
   closeAuction,
-  startAuctionDeadlineTicker,
   type AuctionRow,
   type BidRow,
   type V1AuctionStatus,
 } from "./auction-engine.service.js";
 export { placeBid } from "./bidding.service.js";
+export { startAuctionExpirationWorker as startAuctionDeadlineTicker } from "../workers/auction-expiration.worker.js";
