@@ -167,3 +167,42 @@ ALTER TABLE event_settings
 - `server/src/services/auction-engine.service.ts`
 - `server/src/services/settingsService.ts`
 - `server/src/routes/v1/auctions.ts`
+
+---
+
+## Handoff 4 (Task 5 — Immutable Bids & `bid_sequence`)
+
+### Needed Changes
+1. **`bids` table**:
+   - Add `bid_sequence INT NOT NULL` and a `UNIQUE (auction_id, participant_id, bid_sequence)` constraint so gap-free per-player bid sequence numbers are persisted and enforced at the database level.
+   - Add a `BEFORE UPDATE OR DELETE` immutability trigger on `bids` (now that `bidding.service.ts` no longer updates `bids.status` to `OUTBID` or `WON` in place).
+   - Add `team_id UUID` and `bidder_user_id UUID` columns when `teams` is migrated.
+
+### Proposed SQL
+```sql
+ALTER TABLE bids
+  ADD COLUMN IF NOT EXISTS bid_sequence INT,
+  ADD COLUMN IF NOT EXISTS team_id UUID,
+  ADD COLUMN IF NOT EXISTS bidder_user_id UUID REFERENCES users(id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bids_auction_player_seq
+  ON bids(auction_id, participant_id, bid_sequence)
+  WHERE bid_sequence IS NOT NULL;
+
+CREATE OR REPLACE FUNCTION prevent_bid_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+  RAISE EXCEPTION 'bids table is immutable';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_bids_immutable ON bids;
+CREATE TRIGGER trg_bids_immutable
+  BEFORE UPDATE OR DELETE ON bids
+  FOR EACH ROW EXECUTE FUNCTION prevent_bid_mutation();
+```
+
+### Dependent Server Code
+- `server/src/services/bidding.service.ts`
+- `server/src/routes/v1/auctions.ts`
+- `server/src/routes/auctions.ts`

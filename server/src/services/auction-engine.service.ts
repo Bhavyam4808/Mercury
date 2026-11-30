@@ -3,7 +3,7 @@ import { env } from "../config/env.js";
 import { AppError, ERROR_CODES } from "../utils/errors.js";
 import { addSeconds, getAuthoritativeServerTime } from "../utils/time.js";
 import { getEventSettings, recordAudit } from "./settingsService.js";
-import { reserveBidEscrow, settleWinningBid } from "./wallet.service.js";
+import { settleWinningBid } from "./wallet.service.js";
 import { emitAuctionEvent } from "../socket.js";
 import { writeAuditLog } from "../repositories/auditRepository.js";
 import { insertWalletTransaction, lockWalletsInOrder } from "../repositories/walletRepository.js";
@@ -880,183 +880,6 @@ export async function cancelAuction(auctionId: string, actorId: string) {
   return cancelled;
 }
 
-export async function placeBid(params: {
-  auctionId: string;
-  ownerId: string;
-  amount: number;
-  idempotencyKey: string;
-}) {
-  const { auctionId, ownerId, amount, idempotencyKey } = params;
-  if (!idempotencyKey || idempotencyKey.trim().length < 4) {
-    throw new AppError("Valid idempotencyKey is required", 400, ERROR_CODES.VALIDATION_ERROR);
-  }
-  if (!Number.isInteger(amount) || amount <= 0) {
-    throw new AppError("Bid amount must be a positive integer KP value", 400, ERROR_CODES.VALIDATION_ERROR);
-  }
-
-  const settings = await getEventSettings();
-  if (!settings.auctionEnabled) {
-    throw new AppError("Auctions are currently disabled by admin", 403, ERROR_CODES.FORBIDDEN);
-  }
-
-  const existingRes = await query<BidRow>(
-    "SELECT * FROM bids WHERE auction_id = $1 AND owner_id = $2 AND idempotency_key = $3",
-    [auctionId, ownerId, idempotencyKey]
-  );
-  if (existingRes.rows[0]) {
-    const auctionRes = await query<AuctionRow>("SELECT * FROM auctions WHERE id = $1", [auctionId]);
-    return { auction: auctionRes.rows[0], bid: existingRes.rows[0], deduplicated: true };
-  }
-
-  const txResult = await withTransaction(async (tx) => {
-    const auction = await lockAuctionById(tx, auctionId);
-    if (!auction) throw new AppError("Auction not found", 404, ERROR_CODES.NOT_FOUND);
-
-    const txExisting = await tx.query<BidRow>(
-      "SELECT * FROM bids WHERE auction_id = $1 AND owner_id = $2 AND idempotency_key = $3",
-      [auctionId, ownerId, idempotencyKey]
-    );
-    if (txExisting.rows[0]) {
-      return {
-        auction,
-        bid: txExisting.rows[0],
-        previousBidderId: null as string | null,
-        extended: false,
-        deduplicated: true,
-      };
-    }
-
-    if (auction.status !== "LIVE") {
-      throw new AppError(`Auction is ${auction.status}, bidding is closed`, 400, ERROR_CODES.AUCTION_NOT_LIVE);
-    }
-
-    const now = new Date();
-    if (!auction.ends_at || now >= new Date(auction.ends_at)) {
-      throw new AppError("Auction deadline has expired", 400, ERROR_CODES.BID_DEADLINE_EXPIRED);
-    }
-
-    const partRes = await tx.query<{ auction_status: string }>(
-      "SELECT auction_status FROM participant_profiles WHERE id = $1",
-      [auction.participant_id]
-    );
-    const participant = partRes.rows[0];
-    if (!participant || participant.auction_status === "SOLD" || participant.auction_status === "WITHDRAWN") {
-      throw new AppError("Participant is not eligible for bidding", 400, ERROR_CODES.PLAYER_NOT_ELIGIBLE);
-    }
-
-    const minRequired =
-      auction.current_bidder_id === null
-        ? auction.starting_bid
-        : auction.current_bid + auction.minimum_increment;
-
-    if (amount < minRequired) {
-      throw new AppError(`Bid must be at least ${minRequired} KP`, 400, ERROR_CODES.BID_TOO_LOW);
-    }
-
-    const previousBidderId = auction.current_bidder_id;
-    const previousBidAmount = auction.current_bid;
-
-    if (previousBidderId) {
-      await tx.query(
-        "UPDATE bids SET status = 'OUTBID' WHERE auction_id = $1 AND status = 'ACCEPTED'",
-        [auction.id]
-      );
-    }
-
-    const bidRes = await tx.query<BidRow>(
-      `INSERT INTO bids (auction_id, participant_id, owner_id, amount, status, idempotency_key)
-       VALUES ($1, $2, $3, $4, 'ACCEPTED', $5)
-       RETURNING *`,
-      [auction.id, auction.participant_id, ownerId, amount, idempotencyKey]
-    );
-    const bid = bidRes.rows[0];
-
-    await reserveBidEscrow({
-      tx,
-      ownerId,
-      bidAmount: amount,
-      previousBidderId,
-      previousBidAmount,
-      participantId: auction.participant_id,
-      auctionId: auction.id,
-      bidId: bid.id,
-      maxParticipantsPerOwner: settings.maxParticipantsPerOwner,
-    });
-
-    let nextEndsAt = new Date(auction.ends_at);
-    let extended = false;
-    if (settings.antiSnipingSettings.enabled) {
-      const remainingMs = nextEndsAt.getTime() - now.getTime();
-      if (remainingMs <= settings.antiSnipingSettings.windowSeconds * 1000) {
-        nextEndsAt = new Date(
-          nextEndsAt.getTime() + settings.antiSnipingSettings.extensionSeconds * 1000
-        );
-        extended = true;
-      }
-    }
-
-    const updatedAuctionRes = await tx.query<AuctionRow>(
-      `UPDATE auctions
-       SET current_bid = $1, current_bidder_id = $2, ends_at = $3, updated_at = NOW()
-       WHERE id = $4
-       RETURNING *`,
-      [amount, ownerId, nextEndsAt.toISOString(), auction.id]
-    );
-
-    return {
-      auction: updatedAuctionRes.rows[0],
-      bid,
-      previousBidderId,
-      extended,
-      deduplicated: false,
-    };
-  });
-
-  if (txResult.deduplicated) {
-    return { auction: txResult.auction, bid: txResult.bid, deduplicated: true };
-  }
-
-  const { rows: bidderRows } = await query<{ name: string; owner_number: number | null }>(
-    "SELECT name, owner_number FROM users WHERE id = $1",
-    [ownerId]
-  );
-  const bidder = bidderRows[0];
-
-  emitAuctionEvent("auction:bid", {
-    auctionId: txResult.auction.id,
-    participantId: txResult.auction.participant_id,
-    currentBid: txResult.auction.current_bid,
-    currentBidderId: ownerId,
-    currentBidderName: bidder?.name ?? "Owner",
-    currentBidderNumber: bidder?.owner_number ?? null,
-    endsAt: txResult.auction.ends_at,
-    extended: txResult.extended,
-    bid: {
-      id: txResult.bid.id,
-      amount: txResult.bid.amount,
-      ownerId,
-      ownerName: bidder?.name ?? "Owner",
-      ownerNumber: bidder?.owner_number ?? null,
-      timestamp: txResult.bid.timestamp,
-    },
-  });
-
-  emitAuctionEvent("activity:event", {
-    type: "BID_PLACED",
-    message: `${bidder?.name ?? "Owner"} bid ${amount} KP`,
-    auctionId: txResult.auction.id,
-    timestamp: new Date().toISOString(),
-  });
-
-  if (txResult.previousBidderId && txResult.previousBidderId !== ownerId) {
-    emitAuctionEvent("wallet:update", { ownerId: txResult.previousBidderId });
-  }
-  emitAuctionEvent("wallet:update", { ownerId });
-  emitAuctionEvent("leaderboard:update", {});
-
-  return { auction: txResult.auction, bid: txResult.bid, deduplicated: false };
-}
-
 export async function closeAuction(auctionId: string, actorId: string | null) {
   const txResult = await withTransaction(async (tx) => {
     const auction = await lockAuctionById(tx, auctionId);
@@ -1080,11 +903,6 @@ export async function closeAuction(auctionId: string, actorId: string | null) {
         auctionId: auction.id,
         actorId: actorId ?? auction.current_bidder_id,
       });
-
-      await tx.query(
-        "UPDATE bids SET status = 'WON' WHERE auction_id = $1 AND owner_id = $2 AND status = 'ACCEPTED'",
-        [auction.id, auction.current_bidder_id]
-      );
 
       await tx.query(
         `UPDATE participant_profiles

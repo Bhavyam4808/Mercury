@@ -3,10 +3,10 @@ import { z } from "zod";
 import { query } from "../config/db.js";
 import { getEventSettings } from "../services/settingsService.js";
 import { requireAuth, requireRole, type AuthenticatedRequest } from "../middleware/auth.js";
-import { validateBody } from "../middleware/validate.js";
+import { validateBody, validateUuidParam } from "../middleware/validate.js";
 import { AppError } from "../middleware/error.js";
 import { bidRateLimiter } from "../middleware/rate-limit.js";
-import { placeBid } from "../services/auctionEngine.js";
+import { placeBid } from "../services/bidding.service.js";
 
 const router = Router();
 
@@ -233,15 +233,18 @@ router.post(
   requireAuth,
   requireRole("OWNER"),
   bidRateLimiter,
+  validateUuidParam("id"),
   validateBody(bidSchema),
   async (req: AuthenticatedRequest, res, next) => {
     try {
       const { amount, idempotencyKey } = req.body as z.infer<typeof bidSchema>;
       const result = await placeBid({
         auctionId: String(req.params.id),
-        ownerId: req.user!.id,
-        amount,
+        actor: req.user!,
+        teamMembership: req.teamMembership ?? null,
+        amountKp: amount,
         idempotencyKey,
+        allowLegacyOwnerRole: true,
       });
       res.status(result.deduplicated ? 200 : 201).json(result);
     } catch (err) {

@@ -5,12 +5,16 @@ import {
   requireAuctionAccess,
   requireAuth,
   requireOwner,
+  requireTeamManager,
+  requireTeamMembership,
   type AuthenticatedRequest,
 } from "../../middleware/auth.js";
+import { bidRateLimiter } from "../../middleware/rate-limit.js";
 import { validateBody, validateQuery, validateUuidParam } from "../../middleware/validate.js";
 import { paginationQuerySchema, parsePagination } from "../../utils/pagination.js";
 import { sendSuccess } from "../../utils/response.js";
 import { extractRequestAuditMeta } from "../../repositories/auditRepository.js";
+import { listAuctionBidsPaginated, placeBid } from "../../services/bidding.service.js";
 import {
   assignPlayerToAuctionV1,
   createAuctionSession,
@@ -61,6 +65,11 @@ const reorderQueueSchema = z.object({
       })
     )
     .min(1),
+});
+
+const placeBidV1Schema = z.object({
+  amount_kp: z.number().int().positive(),
+  idempotency_key: z.string().trim().min(4).max(128),
 });
 
 // Admin routes
@@ -299,6 +308,69 @@ router.post(
         ...meta,
       });
       sendSuccess(res, { auction: mapAuctionToV1(ended) });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// Bidding routes (Team Management only)
+router.post(
+  "/:auctionId/bids",
+  requireTeamManager,
+  requireTeamMembership(),
+  bidRateLimiter,
+  validateUuidParam("auctionId"),
+  validateBody(placeBidV1Schema),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const { amount_kp, idempotency_key } = req.body as z.infer<typeof placeBidV1Schema>;
+      const result = await placeBid({
+        auctionId: String(req.params.auctionId),
+        actor: req.user!,
+        teamMembership: req.teamMembership ?? null,
+        amountKp: amount_kp,
+        idempotencyKey: idempotency_key,
+      });
+      sendSuccess(
+        res,
+        {
+          bid: {
+            id: result.bid.id,
+            auctionId: result.bid.auction_id,
+            playerId: result.bid.participant_id,
+            teamId: result.teamId,
+            teamName: result.teamName,
+            amountKp: result.bid.amount,
+            bidSequence: result.bidSequence,
+            bidTimestamp: result.bid.timestamp,
+          },
+          auction: mapAuctionToV1(result.auction),
+          serverTime: result.serverTime,
+          deduplicated: result.deduplicated,
+        },
+        result.deduplicated ? 200 : 201
+      );
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
+  "/:auctionId/bids",
+  validateUuidParam("auctionId"),
+  validateQuery(paginationQuerySchema),
+  async (req, res, next) => {
+    try {
+      const { page, limit, offset } = parsePagination(req.query);
+      const result = await listAuctionBidsPaginated(String(req.params.auctionId), limit, offset);
+      sendSuccess(res, {
+        items: result.items,
+        total: result.total,
+        page,
+        limit,
+      });
     } catch (err) {
       next(err);
     }
