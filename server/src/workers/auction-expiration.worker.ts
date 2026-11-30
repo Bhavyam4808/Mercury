@@ -96,13 +96,16 @@ export async function processExpiredAuctions(options?: {
     if (result.changed) {
       closedCount += 1;
       const publisher = getAuctionEventPublisher();
-      publisher.publish("auction:countdown", {
-        auctionId: result.auction.id,
+      const nowIso = new Date().toISOString();
+      const countdownPayload = {
+        auction_id: result.auction.id,
         code: "COUNTDOWN_EXPIRED",
-        remainingSeconds: 0,
-        biddingDeadlineAt: result.auction.ends_at,
-        serverTime: new Date().toISOString(),
-      });
+        remaining_seconds: 0,
+        bidding_deadline_at: result.auction.ends_at,
+        server_time: nowIso,
+      };
+      publisher.publishToAuction?.(result.auction.id, "auction:countdown", countdownPayload);
+      publisher.publish("auction:countdown", countdownPayload);
 
       if (autoAdvanceNext) {
         const { rows: nextRows } = await query<{ id: string }>(
@@ -120,9 +123,15 @@ export async function processExpiredAuctions(options?: {
             });
           }
         } else {
-          publisher.publish("auction:completed", {
+          const completedPayload = {
+            auction_id: result.auction.id,
             auctionId: result.auction.id,
-          });
+            total_players: 1,
+            sold_players: result.outcome === "SOLD" ? 1 : 0,
+            unsold_players: result.outcome === "UNSOLD" ? 1 : 0,
+          };
+          publisher.publishToAuction?.(result.auction.id, "auction:completed", completedPayload);
+          publisher.publish("auction:completed", completedPayload);
         }
       }
     }
@@ -151,13 +160,15 @@ export async function emitCountdownTicks(): Promise<void> {
       const code = `COUNTDOWN_${remaining}` as CountdownTickCode;
       const acquired = await tryAcquireCountdownTick(row.id, deadlineIso, code);
       if (acquired) {
-        publisher.publish("auction:countdown", {
-          auctionId: row.id,
+        const payload = {
+          auction_id: row.id,
           code,
-          remainingSeconds: remaining,
-          biddingDeadlineAt: deadlineIso,
-          serverTime: dbNow.toISOString(),
-        });
+          remaining_seconds: remaining,
+          bidding_deadline_at: deadlineIso,
+          server_time: dbNow.toISOString(),
+        };
+        publisher.publishToAuction?.(row.id, "auction:countdown", payload);
+        publisher.publish("auction:countdown", payload);
       }
     }
   }

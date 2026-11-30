@@ -4,7 +4,7 @@ import { addSeconds, getAuthoritativeServerTime } from "../utils/time.js";
 import { isValidIdempotencyKey } from "../utils/idempotency.js";
 import { getEventSettings } from "./settingsService.js";
 import { reserveBidEscrow } from "./wallet.service.js";
-import { emitAuctionEvent } from "../socket.js";
+import { emitAuctionEvent, emitToAuctionRoom } from "../socket.js";
 import type { AuthUserRow, TeamMembership } from "../repositories/authRepository.js";
 import { lockAuctionById, type AuctionRow } from "../repositories/auctionRepository.js";
 import { lockWalletsInOrder } from "../repositories/walletRepository.js";
@@ -275,6 +275,30 @@ export async function placeBid(input: PlaceBidInput): Promise<PlaceBidResult> {
 
   // Broadcast AFTER transaction commits — never inside the transaction
   if (!txResult.deduplicated) {
+    // Master-spec v1 room events
+    emitToAuctionRoom(txResult.auction.id, "auction:bid_accepted", {
+      bid_id: txResult.bid.id,
+      bid_sequence: txResult.bidSequence,
+      team_id: teamId,
+      team_name: teamName,
+      amount_kp: txResult.bid.amount,
+      current_bid_kp: txResult.auction.current_bid,
+      bidding_deadline_at: txResult.auction.ends_at,
+      server_time: txResult.serverTime,
+    });
+    emitToAuctionRoom(txResult.auction.id, "auction:activity", {
+      activity_id: txResult.bid.id,
+      activity_type: "BID_PLACED",
+      message: `Bid #${txResult.bidSequence} - ${teamName} placed ${amountKp} KP`,
+      metadata: {
+        bid_sequence: txResult.bidSequence,
+        team_id: teamId,
+        amount_kp: amountKp,
+      },
+      created_at: txResult.serverTime,
+    });
+
+    // @deprecated Legacy events preserved for existing client compatibility
     emitAuctionEvent("auction:bid", {
       auctionId: txResult.auction.id,
       participantId: txResult.auction.participant_id,

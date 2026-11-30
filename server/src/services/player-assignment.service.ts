@@ -181,6 +181,40 @@ export async function publishFinalizationEffects(
   });
 
   const publisher = getAuctionEventPublisher();
+  const nowIso = new Date().toISOString();
+
+  // Master-spec v1 room events
+  if (result.outcome === "SOLD") {
+    publisher.publishToAuction?.(finalAuction.id, "auction:player_sold", {
+      player_id: finalAuction.participant_id,
+      player_name: result.winnerName ?? "Player",
+      winning_team_id: finalAuction.winner_id,
+      winning_team_name: result.winnerName,
+      final_price_kp: finalAuction.final_price,
+      winning_bid_id: null,
+    });
+  } else {
+    publisher.publishToAuction?.(finalAuction.id, "auction:player_unsold", {
+      player_id: finalAuction.participant_id,
+      player_name: "Player",
+    });
+  }
+  publisher.publishToAuction?.(finalAuction.id, "auction:activity", {
+    activity_id: finalAuction.id,
+    activity_type: result.outcome === "SOLD" ? "PLAYER_SOLD" : "PLAYER_UNSOLD",
+    message:
+      result.outcome === "SOLD"
+        ? `Player sold to ${result.winnerName} for ${finalAuction.final_price} KP`
+        : "Player marked UNSOLD (no bids)",
+    metadata: {
+      player_id: finalAuction.participant_id,
+      winning_team_id: finalAuction.winner_id,
+      final_price_kp: finalAuction.final_price,
+    },
+    created_at: nowIso,
+  });
+
+  // @deprecated Legacy events preserved for existing client compatibility
   publisher.publish("auction:closed", {
     auctionId: finalAuction.id,
     participantId: finalAuction.participant_id,

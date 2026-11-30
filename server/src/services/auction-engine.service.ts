@@ -4,7 +4,7 @@ import { AppError, ERROR_CODES } from "../utils/errors.js";
 import { addSeconds, getAuthoritativeServerTime } from "../utils/time.js";
 import { getEventSettings, recordAudit } from "./settingsService.js";
 import { finalizeAuctionPlayer } from "./player-assignment.service.js";
-import { emitAuctionEvent } from "../socket.js";
+import { emitAuctionEvent, emitToAuctionRoom } from "../socket.js";
 import { writeAuditLog } from "../repositories/auditRepository.js";
 import { insertWalletTransaction, lockWalletsInOrder } from "../repositories/walletRepository.js";
 import {
@@ -569,16 +569,42 @@ export async function startAuction(
     playerId: txResult.auction.participant_id,
   });
 
+  const playerProfile = await getStoredParticipantWithStats(txResult.auction.participant_id);
+  const serverTimeIso = txResult.now.toISOString();
+  const deadlineIso = txResult.endsAt.toISOString();
+
+  emitToAuctionRoom(txResult.auction.id, "auction:started", {
+    auction_id: txResult.auction.id,
+    current_player: playerProfile,
+    current_bid_kp: txResult.auction.current_bid,
+    bidding_deadline_at: deadlineIso,
+    server_time: serverTimeIso,
+  });
+  emitToAuctionRoom(txResult.auction.id, "auction:player_presented", {
+    player: playerProfile,
+    base_price_kp: txResult.auction.starting_bid,
+    current_bid_kp: txResult.auction.current_bid,
+    bidding_deadline_at: deadlineIso,
+    server_time: serverTimeIso,
+  });
+  emitToAuctionRoom(txResult.auction.id, "auction:activity", {
+    activity_id: txResult.auction.id,
+    activity_type: "AUCTION_STARTED",
+    message: "Live auction started",
+    metadata: { player_id: txResult.auction.participant_id },
+    created_at: serverTimeIso,
+  });
+
   emitAuctionEvent("auction:state", {
     auctionId: txResult.auction.id,
     status: "LIVE",
-    endsAt: txResult.endsAt.toISOString(),
+    endsAt: deadlineIso,
   });
   emitAuctionEvent("activity:event", {
     type: "AUCTION_STARTED",
     message: "Live auction started",
     auctionId: txResult.auction.id,
-    timestamp: txResult.now.toISOString(),
+    timestamp: serverTimeIso,
   });
 
   return txResult.auction;
@@ -628,6 +654,18 @@ export async function pauseAuction(
     message: "Auction paused",
     actorId,
     playerId: txResult.auction.participant_id,
+  });
+
+  emitToAuctionRoom(txResult.auction.id, "auction:paused", {
+    auction_id: txResult.auction.id,
+    remaining_seconds: Math.ceil(txResult.remainingMs / 1000),
+  });
+  emitToAuctionRoom(txResult.auction.id, "auction:activity", {
+    activity_id: txResult.auction.id,
+    activity_type: "AUCTION_PAUSED",
+    message: "Auction paused",
+    metadata: { remaining_ms: txResult.remainingMs },
+    created_at: txResult.now.toISOString(),
   });
 
   emitAuctionEvent("auction:state", {
@@ -701,6 +739,19 @@ export async function resumeAuction(
     message: "Auction resumed",
     actorId,
     playerId: txResult.auction.participant_id,
+  });
+
+  emitToAuctionRoom(txResult.auction.id, "auction:resumed", {
+    auction_id: txResult.auction.id,
+    bidding_deadline_at: txResult.endsAt.toISOString(),
+    server_time: txResult.now.toISOString(),
+  });
+  emitToAuctionRoom(txResult.auction.id, "auction:activity", {
+    activity_id: txResult.auction.id,
+    activity_type: "AUCTION_RESUMED",
+    message: "Auction resumed",
+    metadata: { bidding_deadline_at: txResult.endsAt.toISOString() },
+    created_at: txResult.now.toISOString(),
   });
 
   emitAuctionEvent("auction:state", {

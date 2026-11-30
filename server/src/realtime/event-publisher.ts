@@ -1,4 +1,4 @@
-import { emitAuctionEvent } from "../socket.js";
+import { emitAuctionEvent, emitToAuctionRoom } from "../realtime/socket.js";
 
 export type CountdownTickCode =
   | "COUNTDOWN_3"
@@ -8,11 +8,16 @@ export type CountdownTickCode =
 
 export interface AuctionEventPublisher {
   publish(event: string, payload: Record<string, unknown>): void;
+  publishToAuction?(auctionId: string, event: string, payload: Record<string, unknown>): void;
 }
 
 export class InProcessAuctionEventPublisher implements AuctionEventPublisher {
   publish(event: string, payload: Record<string, unknown>): void {
     emitAuctionEvent(event, payload);
+  }
+
+  publishToAuction(auctionId: string, event: string, payload: Record<string, unknown>): void {
+    emitToAuctionRoom(auctionId, event, payload);
   }
 }
 
