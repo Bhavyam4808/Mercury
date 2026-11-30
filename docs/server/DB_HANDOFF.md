@@ -206,3 +206,22 @@ CREATE TRIGGER trg_bids_immutable
 - `server/src/services/bidding.service.ts`
 - `server/src/routes/v1/auctions.ts`
 - `server/src/routes/auctions.ts`
+
+---
+
+## Handoff 5 (Task 8 — Workspace & Activity Indexes)
+
+### Needed Changes
+1. **`audit_logs` index**:
+   - Add a composite index on `(entity_type, timestamp DESC)` so paginated `GET /api/v1/owner/auction-activity` queries remain fast as activity grows.
+
+### Proposed SQL
+```sql
+CREATE INDEX IF NOT EXISTS idx_audit_entity_type_time
+  ON audit_logs(entity_type, timestamp DESC);
+```
+
+### Dependent Server Code
+- `server/src/repositories/workspaceRepository.ts`
+- `server/src/routes/v1/owner.ts`
+- `server/src/routes/v1/team.ts`
