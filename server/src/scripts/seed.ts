@@ -3,7 +3,8 @@ import { connectDB, disconnectDB, query } from "../config/db.js";
 import { env } from "../config/env.js";
 import { createInitialWallet } from "../services/walletService.js";
 
-const SAMPLE_PARTICIPANTS = [
+// Curated base participants + deterministic simulated contestants for 80-player auction event
+const ORIGINAL_10 = [
   { name: "Aarav Mehta", cf: "aarav_cf", lc: "aarav_lc", cc: "aarav_cc", gh: "aaravmehta", cfRating: 1942, cfMax: 2015, cfRank: "candidate master", lcRating: 2140, solved: 680 },
   { name: "Diya Sharma", cf: "diya_cp", lc: "diyasharma", cc: "diya_cc", gh: "diyasharma-dev", cfRating: 1785, cfMax: 1830, cfRank: "expert", lcRating: 1980, solved: 540 },
   { name: "Rohan Kulkarni", cf: "rohan_k", lc: "rohankul", cc: "rohan_cc", gh: "rohankul", cfRating: 2110, cfMax: 2150, cfRank: "master", lcRating: 2290, solved: 890 },
@@ -15,6 +16,59 @@ const SAMPLE_PARTICIPANTS = [
   { name: "Siddharth Bose", cf: "sid_bose", lc: "sidbose", cc: "sid_cc", gh: "sidbose", cfRating: 2025, cfMax: 2080, cfRank: "candidate master", lcRating: 2210, solved: 760 },
   { name: "Tara Deshmukh", cf: "tara_d", lc: "tarad", cc: "tara_cc", gh: "taradeshmukh", cfRating: 1690, cfMax: 1740, cfRank: "expert", lcRating: 1875, solved: 485 },
 ];
+
+const FIRST_NAMES = [
+  "Aditya", "Ishaan", "Neha", "Arjun", "Riya", "Varun", "Pooja", "Kunal", "Tanvi", "Dev",
+  "Nikhil", "Shreya", "Karthik", "Anika", "Rishabh", "Bhavya", "Harsh", "Kavya", "Manish", "Divya",
+  "Gaurav", "Sanya", "Pranav", "Isha", "Akash", "Swati", "Mayank", "Nandini", "Tushar", "Simran",
+  "Aman", "Priyanka", "Sameer", "Kriti", "Rahul", "Deepika", "Mohit", "Aayushi", "Abhishek", "Pooja",
+];
+const LAST_NAMES = [
+  "Patel", "Gupta", "Reddy", "Agarwal", "Mishra", "Bhatia", "Singh", "Chawla", "Sen", "Menon",
+  "Kapoor", "Chopra", "Chakraborty", "Nambiar", "Mukherjee", "Dubey", "Pandey", "Saxena", "Malhotra", "Kashyap",
+];
+
+function generateSimulatedParticipants(): Array<{
+  name: string;
+  cf: string;
+  lc: string;
+  cc: string;
+  gh: string;
+  cfRating: number;
+  cfMax: number;
+  cfRank: string;
+  lcRating: number;
+  solved: number;
+}> {
+  const participants = [...ORIGINAL_10];
+  for (let i = 10; i < 80; i++) {
+    const f = FIRST_NAMES[(i - 10) % FIRST_NAMES.length];
+    const l = LAST_NAMES[((i - 10) + Math.floor((i - 10) / FIRST_NAMES.length) * 3) % LAST_NAMES.length];
+    const name = `${f} ${l}`;
+    const cf = `sim_cf_${i + 1}`;
+    const lc = `sim_lc_${i + 1}`;
+    const cc = `sim_cc_${i + 1}`;
+    const gh = `dev-player-${i + 1}`;
+    const cfRating = 1300 + ((i * 37) % 850);
+    const cfMax = cfRating + 40 + (i % 30);
+    const cfRank =
+      cfRating >= 2100
+        ? "master"
+        : cfRating >= 1900
+        ? "candidate master"
+        : cfRating >= 1600
+        ? "expert"
+        : cfRating >= 1400
+        ? "specialist"
+        : "pupil";
+    const lcRating = cfRating + 150;
+    const solved = Math.round(cfRating * 0.35 + i * 5);
+    participants.push({ name, cf, lc, cc, gh, cfRating, cfMax, cfRank, lcRating, solved });
+  }
+  return participants;
+}
+
+const SAMPLE_PARTICIPANTS = generateSimulatedParticipants();
 
 async function seed() {
   if (env.nodeEnv === "production") {
@@ -97,7 +151,7 @@ async function seed() {
         uRows[0].id,
         `KZ-${String(i + 1).padStart(3, "0")}`,
         p.name,
-        "Competitive programmer specializing in dynamic programming, graphs, and contest speed.",
+        "Simulated contestant for KAIZEN development auction arena. Specializes in algorithms, data structures, and contest speed.",
         p.cf,
         p.cc,
         p.lc,
@@ -164,7 +218,7 @@ async function seed() {
     );
   }
 
-  console.log("Seeded KAIZEN dev database: 1 admin, 10 owners, 10 participants, 10 queued auctions.");
+  console.log("Seeded KAIZEN dev database: 1 admin, 10 owners, 80 participants, 80 queued auctions.");
   await disconnectDB();
 }
 
