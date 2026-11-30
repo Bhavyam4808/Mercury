@@ -38,6 +38,7 @@ const envSchema = z.object({
 
   // Security & Auth
   JWT_SECRET: z.string().default(""),
+  ENABLE_OPENAPI: booleanFlag,
   COOKIE_NAME: z.string().min(1).default("kaizen_session"),
   COOKIE_SECURE: booleanFlag,
   COOKIE_SAME_SITE: z.enum(["lax", "strict", "none"]).default("lax"),
@@ -104,6 +105,7 @@ export function parseEnv(source: Record<string, string | undefined> = process.en
     cloudinaryApiKey: data.CLOUDINARY_API_KEY,
     cloudinaryApiSecret: data.CLOUDINARY_API_SECRET,
     jwtSecret,
+    enableOpenApi: data.ENABLE_OPENAPI || data.NODE_ENV !== "production",
     cookieName: data.COOKIE_NAME,
     cookieSecure: data.COOKIE_SECURE,
     cookieSameSite: data.COOKIE_SAME_SITE,

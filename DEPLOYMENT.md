@@ -10,10 +10,11 @@
 2. Avatars uploaded via `POST /api/participants/:id/avatar` are automatically cropped (256x256) and converted to monochrome grayscale.
 
 ## 3. Backend (Render or Railway)
+- **Blueprint**: `render.yaml` is provided at the repository root.
 - **Root Directory**: `server`
 - **Build Command**: `npm install && npm run build`
 - **Start Command**: `npm start`
-- **Health Check Path**: `/api/health`
+- **Health / Readiness Paths**: `/api/v1/health` (liveness) and `/api/v1/ready` (DB connectivity)
 - **Required Environment Variables**:
   - `NODE_ENV=production`
   - `DATABASE_URL=<supabase-postgres-connection-string>`
@@ -21,7 +22,12 @@
   - `COOKIE_SECURE=true`
   - `COOKIE_SAME_SITE=none` (required when frontend and backend are on different domains)
   - `CORS_ORIGIN=https://<your-vercel-domain>`
+  - `FRONTEND_URL=https://<your-vercel-domain>`
+  - `ENABLE_OPENAPI=false`
+  - `PLATFORM_SYNC_ENABLED=true`
+  - `REDIS_URL=<optional-redis-url-for-multi-instance-socketio>`
   - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`
+- See `docs/server/README.md` for full Supabase Auth, Redis, and production verification details.
 
 ## 4. Frontend (Vercel)
 - **Root Directory**: `client`
