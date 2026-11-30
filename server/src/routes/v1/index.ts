@@ -6,6 +6,7 @@ import v1AuthRoutes from "./auth.js";
 import v1UserRoutes from "./users.js";
 import v1TeamRoutes from "./teams.js";
 import v1AdminRoutes from "./admin.js";
+import v1AuctionRoutes from "./auctions.js";
 
 const router = Router();
 
@@ -13,6 +14,7 @@ router.use("/auth", v1AuthRoutes);
 router.use("/users", v1UserRoutes);
 router.use("/teams", v1TeamRoutes);
 router.use("/admin", v1AdminRoutes);
+router.use("/auctions", v1AuctionRoutes);
 
 router.get("/health", (_req, res) => {
   sendSuccess(res, {

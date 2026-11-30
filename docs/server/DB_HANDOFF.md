@@ -108,3 +108,62 @@ CREATE TABLE IF NOT EXISTS kp_transactions (
 - `server/src/services/wallet.service.ts`
 - `server/src/routes/v1/teams.ts`
 - `server/src/routes/v1/admin.ts`
+
+---
+
+## Handoff 3 (Task 4 — Auction State Machine, Queue & Settings)
+
+### Needed Changes
+1. **`auctions` table**:
+   - Allow `'DRAFT'` and `'READY'` in `auctions.status` CHECK constraint (currently mapped onto `'CREATED'` -> `DRAFT` and `'SCHEDULED'` -> `READY` in `auctionRepository.ts`).
+   - Add `bidding_deadline_at TIMESTAMPTZ` (alias/successor to `ends_at`), `bid_sequence INT NOT NULL DEFAULT 0`, `current_player_id UUID`.
+2. **`auction_players`, `player_assignments`, `auction_activity` tables**:
+   - Support multi-player auction sessions, unique per-auction player assignments, and sequential activity feed records (currently `auction_activity` events are written to `audit_logs` with `entity_type = 'AuctionActivity'`).
+3. **`event_settings` table**:
+   - Add `allow_custom_bid_amounts BOOLEAN NOT NULL DEFAULT TRUE`, `max_bid_kp INT`, and `end_auction_policy TEXT NOT NULL DEFAULT 'SETTLE_ACTIVE_BID'`.
+
+### Proposed SQL
+```sql
+ALTER TABLE auctions DROP CONSTRAINT IF EXISTS auctions_status_check;
+ALTER TABLE auctions
+  ADD CONSTRAINT auctions_status_check
+  CHECK (status IN ('DRAFT', 'READY', 'CREATED', 'SCHEDULED', 'LIVE', 'PAUSED', 'COMPLETED', 'CANCELLED'));
+
+CREATE TABLE IF NOT EXISTS auction_players (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  auction_id UUID NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
+  player_id UUID NOT NULL REFERENCES participant_profiles(id) ON DELETE CASCADE,
+  queue_position INT NOT NULL,
+  base_price_kp INT NOT NULL CHECK (base_price_kp >= 0),
+  final_price_kp INT,
+  status TEXT NOT NULL DEFAULT 'IN_QUEUE',
+  assigned_team_id UUID,
+  sold_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (auction_id, player_id)
+);
+
+CREATE TABLE IF NOT EXISTS auction_activity (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  auction_id UUID NOT NULL REFERENCES auctions(id) ON DELETE CASCADE,
+  player_id UUID,
+  team_id UUID,
+  user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+  activity_type TEXT NOT NULL,
+  message TEXT NOT NULL,
+  metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE event_settings
+  ADD COLUMN IF NOT EXISTS allow_custom_bid_amounts BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN IF NOT EXISTS max_bid_kp INT,
+  ADD COLUMN IF NOT EXISTS end_auction_policy TEXT NOT NULL DEFAULT 'SETTLE_ACTIVE_BID';
+```
+
+### Dependent Server Code
+- `server/src/repositories/auctionRepository.ts`
+- `server/src/services/auction-engine.service.ts`
+- `server/src/services/settingsService.ts`
+- `server/src/routes/v1/auctions.ts`

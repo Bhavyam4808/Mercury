@@ -8,6 +8,8 @@ export type EventPhase =
   | "LIVE_AUCTION"
   | "COMPLETED";
 
+export type EndAuctionPolicy = "SETTLE_ACTIVE_BID" | "REFUND_AND_CANCEL";
+
 export interface EventSettingsDTO {
   eventName: string;
   eventStatus: EventPhase;
@@ -26,6 +28,9 @@ export interface EventSettingsDTO {
     extensionSeconds: number;
   };
   leaderboardSortBy: "REMAINING_KP" | "ACQUIRED_COUNT" | "TOTAL_SPENT";
+  allowCustomBidAmounts: boolean;
+  maxBidKp: number | null;
+  endAuctionPolicy: EndAuctionPolicy;
 }
 
 interface EventSettingsRow {
@@ -44,11 +49,19 @@ interface EventSettingsRow {
     enabled: boolean;
     windowSeconds: number;
     extensionSeconds: number;
+    allowCustomBidAmounts?: boolean;
+    maxBidKp?: number | null;
+    endAuctionPolicy?: EndAuctionPolicy;
   };
   leaderboard_sort_by: "REMAINING_KP" | "ACQUIRED_COUNT" | "TOTAL_SPENT";
 }
 
 function mapSettings(row: EventSettingsRow): EventSettingsDTO {
+  const anti = row.anti_sniping_settings ?? {
+    enabled: true,
+    windowSeconds: 10,
+    extensionSeconds: 15,
+  };
   return {
     eventName: row.event_name,
     eventStatus: row.event_status,
@@ -61,8 +74,15 @@ function mapSettings(row: EventSettingsRow): EventSettingsDTO {
     allowSimultaneousAuctions: row.allow_simultaneous_auctions,
     revealOwnerToParticipant: row.reveal_owner_to_participant,
     revealAuctionStatusToParticipant: row.reveal_auction_status_to_participant,
-    antiSnipingSettings: row.anti_sniping_settings,
+    antiSnipingSettings: {
+      enabled: anti.enabled,
+      windowSeconds: anti.windowSeconds,
+      extensionSeconds: anti.extensionSeconds,
+    },
     leaderboardSortBy: row.leaderboard_sort_by,
+    allowCustomBidAmounts: anti.allowCustomBidAmounts ?? true,
+    maxBidKp: anti.maxBidKp ?? null,
+    endAuctionPolicy: anti.endAuctionPolicy ?? "SETTLE_ACTIVE_BID",
   };
 }
 
@@ -76,6 +96,38 @@ export async function getEventSettings(): Promise<EventSettingsDTO> {
     "INSERT INTO event_settings (key) VALUES ('singleton') ON CONFLICT (key) DO UPDATE SET key = 'singleton' RETURNING *"
   );
   return mapSettings(inserted.rows[0]);
+}
+
+export async function updateV1AuctionSettings(input: {
+  minimumIncrement?: number;
+  auctionDurationSeconds?: number;
+  allowCustomBidAmounts?: boolean;
+  maxBidKp?: number | null;
+  endAuctionPolicy?: EndAuctionPolicy;
+}): Promise<EventSettingsDTO> {
+  const current = await getEventSettings();
+  const nextAnti = {
+    ...current.antiSnipingSettings,
+    allowCustomBidAmounts: input.allowCustomBidAmounts ?? current.allowCustomBidAmounts,
+    maxBidKp: input.maxBidKp !== undefined ? input.maxBidKp : current.maxBidKp,
+    endAuctionPolicy: input.endAuctionPolicy ?? current.endAuctionPolicy,
+  };
+
+  const { rows } = await query<EventSettingsRow>(
+    `UPDATE event_settings
+     SET minimum_increment = COALESCE($1, minimum_increment),
+         auction_duration_seconds = COALESCE($2, auction_duration_seconds),
+         anti_sniping_settings = $3::jsonb,
+         updated_at = NOW()
+     WHERE key = 'singleton'
+     RETURNING *`,
+    [
+      input.minimumIncrement ?? null,
+      input.auctionDurationSeconds ?? null,
+      JSON.stringify(nextAnti),
+    ]
+  );
+  return mapSettings(rows[0]);
 }
 
 export async function recordAudit(

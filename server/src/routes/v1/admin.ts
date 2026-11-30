@@ -9,6 +9,7 @@ import {
   allocateInitialKp,
   reconcileWallets,
 } from "../../services/wallet.service.js";
+import { getEventSettings, updateV1AuctionSettings } from "../../services/settingsService.js";
 
 const router = Router();
 router.use(requireAuth, requireAdmin);
@@ -76,6 +77,34 @@ router.get("/kp/reconciliation", async (_req, res, next) => {
   try {
     const report = await reconcileWallets();
     sendSuccess(res, report);
+  } catch (err) {
+    next(err);
+  }
+});
+
+const auctionSettingsSchema = z.object({
+  minimumIncrement: z.number().int().min(1).optional(),
+  auctionDurationSeconds: z.number().int().min(5).max(300).optional(),
+  allowCustomBidAmounts: z.boolean().optional(),
+  maxBidKp: z.number().int().min(1).nullable().optional(),
+  endAuctionPolicy: z.enum(["SETTLE_ACTIVE_BID", "REFUND_AND_CANCEL"]).optional(),
+});
+
+router.get("/auction-settings", async (_req, res, next) => {
+  try {
+    const settings = await getEventSettings();
+    sendSuccess(res, { settings });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.patch("/auction-settings", validateBody(auctionSettingsSchema), async (req, res, next) => {
+  try {
+    const settings = await updateV1AuctionSettings(
+      req.body as z.infer<typeof auctionSettingsSchema>
+    );
+    sendSuccess(res, { settings });
   } catch (err) {
     next(err);
   }
