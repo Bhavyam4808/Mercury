@@ -16,6 +16,7 @@ import {
   listPlayersPaginated,
   updatePlayerByAdmin,
 } from "../../services/admin-data.service.js";
+import { platformService, type PlatformName } from "../../services/platform-sync.service.js";
 
 const router = Router();
 router.use(requireAuth);
@@ -173,6 +174,119 @@ router.post(
         [uploaded.url, profile.id]
       );
       sendSuccess(res, { avatar: uploaded.url, player: updated.rows[0] });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const platformProfileSchema = z.object({
+  platform: z.enum(["CODEFORCES", "CODECHEF", "HACKERRANK", "LEETCODE", "GITHUB"]),
+  handle: z.string().trim().min(1).max(60),
+  profileUrl: z.string().trim().url().optional(),
+});
+
+const manualStatSchema = z.object({
+  currentRating: z.number().int().min(0).nullable().optional(),
+  highestRating: z.number().int().min(0).nullable().optional(),
+  rank: z.string().trim().max(80).optional(),
+  totalSolved: z.number().int().min(0).nullable().optional(),
+  contestCount: z.number().int().min(0).nullable().optional(),
+  verified: z.boolean().optional(),
+});
+
+const syncBodySchema = z.object({
+  platforms: z
+    .array(z.enum(["CODEFORCES", "CODECHEF", "HACKERRANK", "LEETCODE", "GITHUB"]))
+    .optional(),
+});
+
+router.post(
+  "/:playerId/platform-profiles",
+  requireAdmin,
+  validateUuidParam("playerId"),
+  validateBody(platformProfileSchema),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const body = req.body as z.infer<typeof platformProfileSchema>;
+      const profile = await platformService.addOrUpdatePlatformProfile({
+        playerId: String(req.params.playerId),
+        platform: body.platform,
+        handle: body.handle,
+        profileUrl: body.profileUrl,
+        actorId: req.user!.id,
+      });
+      sendSuccess(res, { platformProfile: profile }, 201);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
+  "/:playerId/platform-profiles",
+  validateUuidParam("playerId"),
+  async (req, res, next) => {
+    try {
+      const items = await platformService.getPlayerPlatformProfiles(String(req.params.playerId));
+      sendSuccess(res, { items });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.patch(
+  "/:playerId/platform-profiles/:platform",
+  requireAdmin,
+  validateUuidParam("playerId"),
+  validateBody(manualStatSchema),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const platform = String(req.params.platform).toUpperCase() as PlatformName;
+      if (!["CODEFORCES", "CODECHEF", "HACKERRANK", "LEETCODE", "GITHUB"].includes(platform)) {
+        throw new AppError("Unsupported platform", 400, ERROR_CODES.VALIDATION_ERROR);
+      }
+      const body = req.body as z.infer<typeof manualStatSchema>;
+      const stat = await platformService.manualUpdatePlatformStats({
+        playerId: String(req.params.playerId),
+        platform,
+        ...body,
+        actorId: req.user!.id,
+      });
+      sendSuccess(res, { platformProfile: stat });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.post(
+  "/:playerId/sync",
+  requireAdmin,
+  validateUuidParam("playerId"),
+  validateBody(syncBodySchema),
+  async (req, res, next) => {
+    try {
+      const body = req.body as z.infer<typeof syncBodySchema>;
+      const stats = await platformService.syncAllPlatformsForParticipant(
+        String(req.params.playerId),
+        body.platforms
+      );
+      sendSuccess(res, { stats });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.get(
+  "/:playerId/sync-status",
+  validateUuidParam("playerId"),
+  async (req, res, next) => {
+    try {
+      const items = await platformService.getPlayerSyncStatus(String(req.params.playerId));
+      sendSuccess(res, { items });
     } catch (err) {
       next(err);
     }

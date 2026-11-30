@@ -4,6 +4,7 @@ import { env } from "./config/env.js";
 import { createApp } from "./app.js";
 import { initSocket } from "./socket.js";
 import { startAuctionExpirationWorker } from "./workers/auction-expiration.worker.js";
+import { startPlatformSyncWorker } from "./workers/platform-sync.worker.js";
 import { logger } from "./utils/logger.js";
 
 async function main() {
@@ -12,6 +13,7 @@ async function main() {
   const httpServer = http.createServer(app);
   const io = initSocket(httpServer);
   const expirationWorker = startAuctionExpirationWorker();
+  const platformSyncWorker = startPlatformSyncWorker();
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {
@@ -20,6 +22,7 @@ async function main() {
     logger.info("Graceful shutdown initiated", { signal });
 
     expirationWorker.stop();
+    platformSyncWorker.stop();
     io.close();
     httpServer.close(async () => {
       try {

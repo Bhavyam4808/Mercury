@@ -225,3 +225,29 @@ CREATE INDEX IF NOT EXISTS idx_audit_entity_type_time
 - `server/src/repositories/workspaceRepository.ts`
 - `server/src/routes/v1/owner.ts`
 - `server/src/routes/v1/team.ts`
+
+---
+
+## Handoff 6 (Task 10 — Competitive Programming Platform Profiles)
+
+### Needed Changes
+1. **`platform_stats` / `player_platform_profiles` table**:
+   - Allow `'HACKERRANK'` in `platform_stats.platform` CHECK constraint.
+   - Add `profile_url TEXT NOT NULL DEFAULT ''` and `verification_status TEXT NOT NULL DEFAULT 'PENDING'` columns to `platform_stats`.
+
+### Proposed SQL
+```sql
+ALTER TABLE platform_stats DROP CONSTRAINT IF EXISTS platform_stats_platform_check;
+ALTER TABLE platform_stats
+  ADD CONSTRAINT platform_stats_platform_check
+  CHECK (platform IN ('CODEFORCES', 'CODECHEF', 'HACKERRANK', 'LEETCODE', 'GITHUB'));
+
+ALTER TABLE platform_stats
+  ADD COLUMN IF NOT EXISTS profile_url TEXT NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS verification_status TEXT NOT NULL DEFAULT 'PENDING';
+```
+
+### Dependent Server Code
+- `server/src/integrations/*`
+- `server/src/services/platform-sync.service.ts`
+- `server/src/routes/v1/players.ts`
