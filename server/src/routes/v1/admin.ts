@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireAdmin, requireAuth, type AuthenticatedRequest } from "../../middleware/auth.js";
-import { validateBody, validateUuidParam } from "../../middleware/validate.js";
+import { validateBody, validateQuery, validateUuidParam } from "../../middleware/validate.js";
+import { paginationQuerySchema, parsePagination } from "../../utils/pagination.js";
 import { sendSuccess } from "../../utils/response.js";
 import { extractRequestAuditMeta } from "../../repositories/auditRepository.js";
 import {
@@ -10,6 +11,7 @@ import {
   reconcileWallets,
 } from "../../services/wallet.service.js";
 import { getEventSettings, updateV1AuctionSettings } from "../../services/settingsService.js";
+import { listAuditLogsPaginated } from "../../services/admin-data.service.js";
 
 const router = Router();
 router.use(requireAuth, requireAdmin);
@@ -105,6 +107,16 @@ router.patch("/auction-settings", validateBody(auctionSettingsSchema), async (re
       req.body as z.infer<typeof auctionSettingsSchema>
     );
     sendSuccess(res, { settings });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/audit-logs", validateQuery(paginationQuerySchema), async (req, res, next) => {
+  try {
+    const { page, limit, offset } = parsePagination(req.query);
+    const result = await listAuditLogsPaginated(limit, offset);
+    sendSuccess(res, { items: result.items, total: result.total, page, limit });
   } catch (err) {
     next(err);
   }

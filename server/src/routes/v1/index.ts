@@ -9,12 +9,14 @@ import v1AdminRoutes from "./admin.js";
 import v1AuctionRoutes from "./auctions.js";
 import v1OwnerRoutes from "./owner.js";
 import v1TeamWorkspaceRoutes from "./team.js";
+import v1PlayerRoutes from "./players.js";
 
 const router = Router();
 
 router.use("/auth", v1AuthRoutes);
 router.use("/users", v1UserRoutes);
 router.use("/teams", v1TeamsRoutes);
+router.use("/players", v1PlayerRoutes);
 router.use("/admin", v1AdminRoutes);
 router.use("/auctions", v1AuctionRoutes);
 router.use("/owner", v1OwnerRoutes);
