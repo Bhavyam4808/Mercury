@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import bcrypt from "bcryptjs";
-import { connectDB, disconnectDB, query } from "../src/config/db.js";
-import { createApp } from "../src/app.js";
-import { createInitialWallet } from "../src/services/wallet.service.js";
-import { assertValidAuctionTransition } from "../src/services/auction-engine.service.js";
+import { connectDB, disconnectDB, query } from "../../src/config/db.js";
+import { createApp } from "../../src/app.js";
+import { createInitialWallet } from "../../src/services/wallet.service.js";
+import { assertValidAuctionTransition } from "../../src/services/auction-engine.service.js";
 
 describe("Task 4: Auction State Machine & Lifecycle", () => {
   let app: ReturnType<typeof createApp>;

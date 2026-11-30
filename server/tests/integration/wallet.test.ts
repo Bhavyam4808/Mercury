@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import bcrypt from "bcryptjs";
-import { connectDB, disconnectDB, query } from "../src/config/db.js";
-import { createApp } from "../src/app.js";
+import { connectDB, disconnectDB, query } from "../../src/config/db.js";
+import { createApp } from "../../src/app.js";
 
 describe("Task 3: KP Wallet, Transactions & Reconciliation", () => {
   let app: ReturnType<typeof createApp>;

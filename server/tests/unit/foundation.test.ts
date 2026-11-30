@@ -1,15 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import express from "express";
 import request from "supertest";
-import { parseEnv } from "../src/config/env.js";
-import { connectDB, disconnectDB } from "../src/config/db.js";
-import { createApp } from "../src/app.js";
-import { AppError, ERROR_CODES, errorHandler } from "../src/middleware/error.js";
-import { validateUuidParam } from "../src/middleware/validate.js";
-import { parsePagination } from "../src/utils/pagination.js";
-import { redactObject } from "../src/utils/logger.js";
-import { isValidIdempotencyKey } from "../src/utils/idempotency.js";
-import { addSeconds, getRemainingSeconds } from "../src/utils/time.js";
+import { parseEnv } from "../../src/config/env.js";
+import { connectDB, disconnectDB } from "../../src/config/db.js";
+import { createApp } from "../../src/app.js";
+import { AppError, ERROR_CODES, errorHandler } from "../../src/middleware/error.js";
+import { validateUuidParam } from "../../src/middleware/validate.js";
+import { parsePagination } from "../../src/utils/pagination.js";
+import { redactObject } from "../../src/utils/logger.js";
+import { isValidIdempotencyKey } from "../../src/utils/idempotency.js";
+import { addSeconds, getRemainingSeconds } from "../../src/utils/time.js";
 
 describe("Task 1: Server Foundation", () => {
   describe("Environment validation (parseEnv)", () => {

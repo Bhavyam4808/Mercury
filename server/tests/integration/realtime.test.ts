@@ -3,11 +3,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import bcrypt from "bcryptjs";
 import { io as ioClient, type Socket } from "socket.io-client";
-import { connectDB, disconnectDB, query } from "../src/config/db.js";
-import { createApp } from "../src/app.js";
-import { initSocket } from "../src/socket.js";
-import { createInitialWallet } from "../src/services/wallet.service.js";
-import { resetAuthRepoSchemaCache } from "../src/repositories/authRepository.js";
+import { connectDB, disconnectDB, query } from "../../src/config/db.js";
+import { createApp } from "../../src/app.js";
+import { initSocket } from "../../src/socket.js";
+import { createInitialWallet } from "../../src/services/wallet.service.js";
+import { resetAuthRepoSchemaCache } from "../../src/repositories/authRepository.js";
 
 describe("Task 7: Socket.IO Realtime Layer & Room Authorization", () => {
   let app: ReturnType<typeof createApp>;

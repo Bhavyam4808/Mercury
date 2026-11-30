@@ -3,13 +3,13 @@ import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import bcrypt from "bcryptjs";
-import { connectDB, disconnectDB, query } from "../src/config/db.js";
-import { createApp } from "../src/app.js";
-import { CodeforcesAdapter } from "../src/integrations/codeforces/codeforces.adapter.js";
-import { CodeChefAdapter } from "../src/integrations/codechef/codechef.adapter.js";
-import { HackerRankAdapter } from "../src/integrations/hackerrank/hackerrank.adapter.js";
-import { LeetCodeAdapter } from "../src/integrations/leetcode/leetcode.adapter.js";
-import { platformService } from "../src/services/platform-sync.service.js";
+import { connectDB, disconnectDB, query } from "../../src/config/db.js";
+import { createApp } from "../../src/app.js";
+import { CodeforcesAdapter } from "../../src/integrations/codeforces/codeforces.adapter.js";
+import { CodeChefAdapter } from "../../src/integrations/codechef/codechef.adapter.js";
+import { HackerRankAdapter } from "../../src/integrations/hackerrank/hackerrank.adapter.js";
+import { LeetCodeAdapter } from "../../src/integrations/leetcode/leetcode.adapter.js";
+import { platformService } from "../../src/services/platform-sync.service.js";
 
 describe("Task 10: Competitive Programming Platform Integrations", () => {
   let app: ReturnType<typeof createApp>;

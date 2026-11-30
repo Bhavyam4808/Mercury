@@ -5,18 +5,18 @@ import request from "supertest";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { io as ioClient } from "socket.io-client";
-import { connectDB, disconnectDB, query } from "../src/config/db.js";
-import { env } from "../src/config/env.js";
-import { createApp } from "../src/app.js";
-import { initSocket } from "../src/socket.js";
+import { connectDB, disconnectDB, query } from "../../src/config/db.js";
+import { env } from "../../src/config/env.js";
+import { createApp } from "../../src/app.js";
+import { initSocket } from "../../src/socket.js";
 import {
   requireAuth,
   requireTeamManager,
   requireTeamMembership,
   signAuthToken,
   type AuthenticatedRequest,
-} from "../src/middleware/auth.js";
-import { errorHandler } from "../src/middleware/error.js";
+} from "../../src/middleware/auth.js";
+import { errorHandler } from "../../src/middleware/error.js";
 
 describe("Task 2: Authentication & Centralized RBAC", () => {
   let app: ReturnType<typeof createApp>;

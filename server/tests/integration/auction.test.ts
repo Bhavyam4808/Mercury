@@ -3,10 +3,10 @@ import { beforeAll, afterAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import { io as ioClient } from "socket.io-client";
 import bcrypt from "bcryptjs";
-import { connectDB, disconnectDB, query } from "../src/config/db.js";
-import { createApp } from "../src/app.js";
-import { initSocket } from "../src/socket.js";
-import { createInitialWallet } from "../src/services/walletService.js";
+import { connectDB, disconnectDB, query } from "../../src/config/db.js";
+import { createApp } from "../../src/app.js";
+import { initSocket } from "../../src/socket.js";
+import { createInitialWallet } from "../../src/services/walletService.js";
 
 let app: ReturnType<typeof createApp>;
 let httpServer: http.Server;

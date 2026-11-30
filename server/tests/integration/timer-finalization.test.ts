@@ -1,19 +1,19 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import bcrypt from "bcryptjs";
-import { connectDB, disconnectDB, query } from "../src/config/db.js";
-import { createApp } from "../src/app.js";
-import { createInitialWallet } from "../src/services/wallet.service.js";
+import { connectDB, disconnectDB, query } from "../../src/config/db.js";
+import { createApp } from "../../src/app.js";
+import { createInitialWallet } from "../../src/services/wallet.service.js";
 import {
   clearCountdownDeduplicationForTest,
   emitCountdownTicks,
   processExpiredAuctions,
-} from "../src/workers/auction-expiration.worker.js";
+} from "../../src/workers/auction-expiration.worker.js";
 import {
   InProcessAuctionEventPublisher,
   setAuctionEventPublisher,
   type AuctionEventPublisher,
-} from "../src/realtime/event-publisher.js";
+} from "../../src/realtime/event-publisher.js";
 
 describe("Task 6: Persistent Timer Worker & Player Finalization", () => {
   let app: ReturnType<typeof createApp>;

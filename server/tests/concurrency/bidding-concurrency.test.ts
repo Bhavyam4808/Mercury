@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import bcrypt from "bcryptjs";
-import { connectDB, disconnectDB, query } from "../src/config/db.js";
-import { createApp } from "../src/app.js";
-import { createInitialWallet } from "../src/services/wallet.service.js";
-import { resetAuthRepoSchemaCache } from "../src/repositories/authRepository.js";
+import { connectDB, disconnectDB, query } from "../../src/config/db.js";
+import { createApp } from "../../src/app.js";
+import { createInitialWallet } from "../../src/services/wallet.service.js";
+import { resetAuthRepoSchemaCache } from "../../src/repositories/authRepository.js";
 
 describe("Task 5: Atomic Bidding Service & 20+ Concurrent Bidders", () => {
   let app: ReturnType<typeof createApp>;
@@ -295,5 +295,46 @@ describe("Task 5: Atomic Bidding Service & 20+ Concurrent Bidders", () => {
       .send({ amount_kp: 700, idempotency_key: "completed-1" });
     expect(completedBid.status).toBe(400);
     expect(completedBid.body.error.code).toBe("AUCTION_COMPLETED");
+  });
+
+  it("maintains invariants across 3 repeated rounds of 21 simultaneous bidders", async () => {
+    const bidders = teams.slice(0, 21);
+    let runningBase = 500;
+
+    for (let round = 1; round <= 3; round++) {
+      const roundResponses = await Promise.all(
+        bidders.map((t, idx) =>
+          request(app)
+            .post(`/api/v1/auctions/${auctionId}/bids`)
+            .set("Cookie", t.cookie)
+            .send({
+              amount_kp: runningBase + (idx % 4) * 100,
+              idempotency_key: `round-${round}-${t.id}`,
+            })
+        )
+      );
+      const accepted = roundResponses.filter((r) => r.status === 201);
+      expect(accepted.length).toBeGreaterThanOrEqual(1);
+      const maxThisRound = Math.max(...accepted.map((r) => r.body.data.bid.amountKp as number));
+      runningBase = maxThisRound + 100;
+    }
+
+    const { rows: allBids } = await query<{ amount: number }>(
+      "SELECT amount FROM bids WHERE auction_id = $1 ORDER BY timestamp ASC, id ASC",
+      [auctionId]
+    );
+    for (let i = 1; i < allBids.length; i++) {
+      expect(allBids[i].amount).toBeGreaterThan(allBids[i - 1].amount);
+    }
+
+    const { rows: wallets } = await query<{ balance: number; reserved_balance: number }>(
+      "SELECT balance, reserved_balance FROM owner_wallets"
+    );
+    const totalReserved = wallets.reduce((s, w) => s + w.reserved_balance, 0);
+    const { rows: aRows } = await query<{ current_bid: number }>(
+      "SELECT current_bid FROM auctions WHERE id = $1",
+      [auctionId]
+    );
+    expect(totalReserved).toBe(aRows[0].current_bid);
   });
 });

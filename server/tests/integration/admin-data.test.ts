@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import bcrypt from "bcryptjs";
-import { connectDB, disconnectDB, query } from "../src/config/db.js";
-import { createApp } from "../src/app.js";
-import { resetAuthRepoSchemaCache } from "../src/repositories/authRepository.js";
+import { connectDB, disconnectDB, query } from "../../src/config/db.js";
+import { createApp } from "../../src/app.js";
+import { resetAuthRepoSchemaCache } from "../../src/repositories/authRepository.js";
 
 describe("Task 9: Admin Data APIs (Users, Teams, Players, Audit Logs)", () => {
   let app: ReturnType<typeof createApp>;
