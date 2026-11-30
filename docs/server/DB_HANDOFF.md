@@ -58,3 +58,53 @@ ALTER TABLE audit_logs
 - `server/src/repositories/auditRepository.ts`
 - `server/src/middleware/auth.ts`
 - `server/src/routes/v1/auth.ts`
+
+---
+
+## Handoff 2 (Task 3 — KP Wallet & Transactions)
+
+### Needed Changes
+1. **`wallet_transactions` / `kp_transactions` table**:
+   - Add `idempotency_key TEXT UNIQUE` so `allocate-kp` and `adjust-kp` idempotency is enforced at the database constraint level (currently enforced inside the `FOR UPDATE` transaction via reason-tag matching on `wallet_transactions`).
+   - Add `team_wallets` and `kp_transactions` tables (or `team_id` FK) once `teams` is migrated.
+   - Add an immutability trigger (`BEFORE UPDATE OR DELETE`) on `wallet_transactions` / `kp_transactions` so transaction rows cannot be modified or deleted at the SQL level.
+
+### Proposed SQL
+```sql
+ALTER TABLE wallet_transactions
+  ADD COLUMN IF NOT EXISTS idempotency_key TEXT UNIQUE;
+
+CREATE TABLE IF NOT EXISTS team_wallets (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  team_id UUID NOT NULL UNIQUE REFERENCES teams(id) ON DELETE CASCADE,
+  initial_kp INT NOT NULL DEFAULT 0 CHECK (initial_kp >= 0),
+  available_kp INT NOT NULL DEFAULT 0 CHECK (available_kp >= 0),
+  spent_kp INT NOT NULL DEFAULT 0 CHECK (spent_kp >= 0),
+  reserved_kp INT NOT NULL DEFAULT 0 CHECK (reserved_kp >= 0),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS kp_transactions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  team_id UUID NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  auction_id UUID REFERENCES auctions(id) ON DELETE SET NULL,
+  player_id UUID,
+  bid_id UUID REFERENCES bids(id) ON DELETE SET NULL,
+  transaction_type TEXT NOT NULL CHECK (transaction_type IN (
+    'INITIAL_ALLOCATION', 'PLAYER_PURCHASE', 'PLAYER_REFUND',
+    'MANUAL_ADJUSTMENT', 'RESERVATION', 'RESERVATION_RELEASE'
+  )),
+  amount_kp INT NOT NULL,
+  balance_before_kp INT NOT NULL CHECK (balance_before_kp >= 0),
+  balance_after_kp INT NOT NULL CHECK (balance_after_kp >= 0),
+  description TEXT NOT NULL,
+  idempotency_key TEXT UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+```
+
+### Dependent Server Code
+- `server/src/repositories/walletRepository.ts`
+- `server/src/services/wallet.service.ts`
+- `server/src/routes/v1/teams.ts`
+- `server/src/routes/v1/admin.ts`
