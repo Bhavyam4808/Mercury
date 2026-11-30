@@ -3,6 +3,7 @@ import path from "node:path";
 import { Pool, type QueryResultRow } from "pg";
 import { PGlite } from "@electric-sql/pglite";
 import { env } from "./env.js";
+import { logger } from "../utils/logger.js";
 
 export interface DbClient {
   query<T extends QueryResultRow = Record<string, unknown>>(
@@ -21,6 +22,9 @@ export async function connectDB(): Promise<void> {
       pool = new Pool({
         connectionString: env.databaseUrl,
         ssl: env.databaseUrl.includes("supabase") ? { rejectUnauthorized: false } : undefined,
+      });
+      pool.on("error", (err) => {
+        logger.error("Unexpected PostgreSQL pool error", { message: err.message });
       });
     }
     await pool.query("SELECT 1");

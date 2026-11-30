@@ -13,6 +13,7 @@ import {
 } from "../middleware/auth.js";
 import { validateBody } from "../middleware/validate.js";
 import { AppError } from "../middleware/error.js";
+import { authRateLimiter } from "../middleware/rate-limit.js";
 
 const router = Router();
 
@@ -31,7 +32,7 @@ const loginSchema = z.object({
   password: z.string().min(1),
 });
 
-router.post("/register", validateBody(registerSchema), async (req, res, next) => {
+router.post("/register", authRateLimiter, validateBody(registerSchema), async (req, res, next) => {
   try {
     const settings = await getEventSettings();
     if (settings.eventStatus !== "REGISTRATION" && settings.eventStatus !== "PROFILE_VERIFICATION") {
@@ -88,7 +89,7 @@ router.post("/register", validateBody(registerSchema), async (req, res, next) =>
   }
 });
 
-router.post("/login", validateBody(loginSchema), async (req, res, next) => {
+router.post("/login", authRateLimiter, validateBody(loginSchema), async (req, res, next) => {
   try {
     const { email, password } = req.body as z.infer<typeof loginSchema>;
     const { rows } = await query<{

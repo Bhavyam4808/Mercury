@@ -1,0 +1,32 @@
+import { Router } from "express";
+import { query } from "../../config/db.js";
+import { sendSuccess } from "../../utils/response.js";
+import { AppError, ERROR_CODES } from "../../utils/errors.js";
+
+const router = Router();
+
+router.get("/health", (_req, res) => {
+  sendSuccess(res, {
+    status: "ok",
+    service: "kaizen-server",
+    timestamp: new Date().toISOString(),
+  });
+});
+
+router.get("/ready", async (_req, res, next) => {
+  try {
+    await query("SELECT 1");
+    sendSuccess(res, {
+      status: "ready",
+      timestamp: new Date().toISOString(),
+    });
+  } catch {
+    next(new AppError("Service is not ready", 503, ERROR_CODES.NOT_READY));
+  }
+});
+
+router.use((_req, _res, next) => {
+  next(new AppError("Route not found", 404, ERROR_CODES.NOT_FOUND));
+});
+
+export default router;
