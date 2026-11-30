@@ -1,9 +1,7 @@
 import type { Server as HttpServer } from "node:http";
 import { Server as SocketIOServer } from "socket.io";
-import jwt from "jsonwebtoken";
 import { env } from "./config/env.js";
-import { query } from "./config/db.js";
-import type { AuthPayload, AuthUserRow } from "./middleware/auth.js";
+import { authenticateUserByToken, extractBearerOrCookieToken } from "./middleware/auth.js";
 
 let ioInstance: SocketIOServer | null = null;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -33,17 +31,15 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
   io.use(async (socket, next) => {
     try {
       const cookies = parseCookies(socket.handshake.headers.cookie);
-      const token = cookies[env.cookieName];
-      if (!token) return next(new Error("Authentication required"));
-
-      const payload = jwt.verify(token, env.jwtSecret) as AuthPayload;
-      const { rows } = await query<AuthUserRow>(
-        "SELECT id, name, email, role, owner_number, is_active FROM users WHERE id = $1",
-        [payload.sub]
+      const extracted = extractBearerOrCookieToken(
+        cookies[env.cookieName],
+        typeof socket.handshake.headers.authorization === "string"
+          ? socket.handshake.headers.authorization
+          : undefined
       );
-      const user = rows[0];
-      if (!user || !user.is_active) return next(new Error("Invalid session"));
+      if (!extracted) return next(new Error("Authentication required"));
 
+      const { user } = await authenticateUserByToken(extracted.token, extracted.source);
       socket.data.user = {
         id: user.id,
         role: user.role,

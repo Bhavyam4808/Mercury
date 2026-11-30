@@ -1,4 +1,5 @@
 import { query } from "../config/db.js";
+import { writeAuditLog } from "../repositories/auditRepository.js";
 
 export type EventPhase =
   | "REGISTRATION"
@@ -84,9 +85,11 @@ export async function recordAudit(
   entityId: string,
   details: Record<string, unknown> = {}
 ): Promise<void> {
-  await query(
-    `INSERT INTO audit_logs (action, actor_id, entity_type, entity_id, details)
-     VALUES ($1, $2, $3, $4, $5::jsonb)`,
-    [action, actorId, entityType, entityId, JSON.stringify(details)]
-  );
+  await writeAuditLog({
+    action,
+    actorId,
+    entityType,
+    entityId,
+    details,
+  });
 }

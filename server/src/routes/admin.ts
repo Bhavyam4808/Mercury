@@ -1,19 +1,25 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
+import { env } from "../config/env.js";
 import { query, withTransaction } from "../config/db.js";
 import { getEventSettings, recordAudit } from "../services/settingsService.js";
-import { requireAuth, requireRole, type AuthenticatedRequest } from "../middleware/auth.js";
+import {
+  requireAdmin,
+  requireAuth,
+  requireOwner,
+  type AuthenticatedRequest,
+} from "../middleware/auth.js";
 import { validateBody } from "../middleware/validate.js";
-import { AppError } from "../middleware/error.js";
+import { AppError, ERROR_CODES } from "../utils/errors.js";
 import { adjustWalletBalance, createInitialWallet } from "../services/walletService.js";
 import { closeAuction, type AuctionRow } from "../services/auctionEngine.js";
 import { emitAuctionEvent } from "../socket.js";
 
 const router = Router();
-router.use(requireAuth, requireRole("ADMIN"));
+router.use(requireAuth);
 
-router.get("/overview", async (_req, res, next) => {
+router.get("/overview", requireAdmin, async (_req, res, next) => {
   try {
     const [pCounts, oCounts, aCounts, wSums, recentBids, settings] = await Promise.all([
       query<{ total: string; sold: string; available: string }>(
@@ -70,7 +76,7 @@ const createOwnerSchema = z.object({
   initialBalance: z.number().int().min(0).optional(),
 });
 
-router.post("/owners", validateBody(createOwnerSchema), async (req: AuthenticatedRequest, res, next) => {
+router.post("/owners", requireAdmin, validateBody(createOwnerSchema), async (req: AuthenticatedRequest, res, next) => {
   try {
     const body = req.body as z.infer<typeof createOwnerSchema>;
     const settings = await getEventSettings();
@@ -106,7 +112,7 @@ const adjustOwnerSchema = z.object({
   isActive: z.boolean().optional(),
 });
 
-router.patch("/owners/:id", validateBody(adjustOwnerSchema), async (req: AuthenticatedRequest, res, next) => {
+router.patch("/owners/:id", requireAdmin, validateBody(adjustOwnerSchema), async (req: AuthenticatedRequest, res, next) => {
   try {
     const { rows } = await query<{ id: string; name: string; is_active: boolean }>(
       "SELECT id, name, is_active FROM users WHERE id = $1 AND role = 'OWNER'",
@@ -149,6 +155,7 @@ const createParticipantSchema = z.object({
 
 router.post(
   "/participants",
+  requireAdmin,
   validateBody(createParticipantSchema),
   async (req: AuthenticatedRequest, res, next) => {
     try {
@@ -194,7 +201,7 @@ router.post(
   }
 );
 
-router.post("/participants/:id/verify", async (req: AuthenticatedRequest, res, next) => {
+router.post("/participants/:id/verify", requireAdmin, async (req: AuthenticatedRequest, res, next) => {
   try {
     const verified = req.body?.verified !== false;
     const { rows } = await query(
@@ -217,6 +224,7 @@ const statusSchema = z.object({
 
 router.post(
   "/participants/:id/status",
+  requireAdmin,
   validateBody(statusSchema),
   async (req: AuthenticatedRequest, res, next) => {
     try {
@@ -244,7 +252,7 @@ const createAuctionSchema = z.object({
   queueOrder: z.number().int().optional(),
 });
 
-router.post("/auction/create", validateBody(createAuctionSchema), async (req: AuthenticatedRequest, res, next) => {
+router.post("/auction/create", requireAdmin, validateBody(createAuctionSchema), async (req: AuthenticatedRequest, res, next) => {
   try {
     const body = req.body as z.infer<typeof createAuctionSchema>;
     const settings = await getEventSettings();
@@ -288,7 +296,7 @@ router.post("/auction/create", validateBody(createAuctionSchema), async (req: Au
   }
 });
 
-router.post("/auction/start", async (req: AuthenticatedRequest, res, next) => {
+router.post("/auction/start", requireOwner, async (req: AuthenticatedRequest, res, next) => {
   try {
     const settings = await getEventSettings();
     if (!settings.allowSimultaneousAuctions) {
@@ -341,7 +349,7 @@ router.post("/auction/start", async (req: AuthenticatedRequest, res, next) => {
   }
 });
 
-router.post("/auction/pause", async (req: AuthenticatedRequest, res, next) => {
+router.post("/auction/pause", requireOwner, async (req: AuthenticatedRequest, res, next) => {
   try {
     const auctionId = req.body?.auctionId as string | undefined;
     const { rows } = auctionId
@@ -381,7 +389,7 @@ router.post("/auction/pause", async (req: AuthenticatedRequest, res, next) => {
   }
 });
 
-router.post("/auction/resume", async (req: AuthenticatedRequest, res, next) => {
+router.post("/auction/resume", requireOwner, async (req: AuthenticatedRequest, res, next) => {
   try {
     const auctionId = req.body?.auctionId as string | undefined;
     const { rows } = auctionId
@@ -420,7 +428,7 @@ router.post("/auction/resume", async (req: AuthenticatedRequest, res, next) => {
   }
 });
 
-router.post("/auction/close", async (req: AuthenticatedRequest, res, next) => {
+router.post("/auction/close", requireOwner, async (req: AuthenticatedRequest, res, next) => {
   try {
     const auctionId = req.body?.auctionId as string | undefined;
     const { rows } = auctionId
@@ -435,7 +443,7 @@ router.post("/auction/close", async (req: AuthenticatedRequest, res, next) => {
   }
 });
 
-router.post("/auction/cancel", async (req: AuthenticatedRequest, res, next) => {
+router.post("/auction/cancel", requireOwner, async (req: AuthenticatedRequest, res, next) => {
   try {
     const auctionId = req.body?.auctionId as string | undefined;
     if (!auctionId) throw new AppError("auctionId is required", 400);
@@ -497,7 +505,7 @@ router.post("/auction/cancel", async (req: AuthenticatedRequest, res, next) => {
   }
 });
 
-router.post("/auction/next", async (req: AuthenticatedRequest, res, next) => {
+router.post("/auction/next", requireOwner, async (req: AuthenticatedRequest, res, next) => {
   try {
     const { rows: active } = await query<{ id: string }>(
       "SELECT id FROM auctions WHERE status IN ('LIVE', 'PAUSED') LIMIT 1"
@@ -538,7 +546,7 @@ router.post("/auction/next", async (req: AuthenticatedRequest, res, next) => {
   }
 });
 
-router.get("/event-settings", async (_req, res, next) => {
+router.get("/event-settings", requireAdmin, async (_req, res, next) => {
   try {
     const settings = await getEventSettings();
     res.json({ settings });
@@ -571,7 +579,7 @@ const settingsSchema = z.object({
     .optional(),
 });
 
-router.post("/event-settings", validateBody(settingsSchema), async (req: AuthenticatedRequest, res, next) => {
+router.post("/event-settings", requireAdmin, validateBody(settingsSchema), async (req: AuthenticatedRequest, res, next) => {
   try {
     const b = req.body as z.infer<typeof settingsSchema>;
     await query(
@@ -621,7 +629,7 @@ router.post("/event-settings", validateBody(settingsSchema), async (req: Authent
   }
 });
 
-router.get("/audit-logs", async (req, res, next) => {
+router.get("/audit-logs", requireAdmin, async (req, res, next) => {
   try {
     const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
     const { rows } = await query(
@@ -637,8 +645,15 @@ router.get("/audit-logs", async (req, res, next) => {
   }
 });
 
-router.post("/reset", async (req: AuthenticatedRequest, res, next) => {
+router.post("/reset", requireAdmin, async (req: AuthenticatedRequest, res, next) => {
   try {
+    if (env.nodeEnv !== "development" && env.nodeEnv !== "test") {
+      throw new AppError(
+        "Event reset is disabled outside development and test environments",
+        403,
+        ERROR_CODES.FORBIDDEN
+      );
+    }
     if (req.body?.confirmText !== "RESET KAIZEN EVENT") {
       throw new AppError("Confirmation phrase 'RESET KAIZEN EVENT' is required", 400);
     }

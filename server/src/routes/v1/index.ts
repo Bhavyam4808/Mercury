@@ -2,8 +2,13 @@ import { Router } from "express";
 import { query } from "../../config/db.js";
 import { sendSuccess } from "../../utils/response.js";
 import { AppError, ERROR_CODES } from "../../utils/errors.js";
+import v1AuthRoutes from "./auth.js";
+import v1UserRoutes from "./users.js";
 
 const router = Router();
+
+router.use("/auth", v1AuthRoutes);
+router.use("/users", v1UserRoutes);
 
 router.get("/health", (_req, res) => {
   sendSuccess(res, {
