@@ -3,10 +3,15 @@ import { beforeAll, afterAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import { io as ioClient } from "socket.io-client";
 import bcrypt from "bcryptjs";
-import { connectDB, disconnectDB, query } from "../src/config/db.js";
-import { createApp } from "../src/app.js";
-import { initSocket } from "../src/socket.js";
-import { createInitialWallet } from "../src/services/walletService.js";
+import { connectDB, disconnectDB, query } from "../../src/config/db.js";
+import { createApp } from "../../src/app.js";
+import { initSocket } from "../../src/socket.js";
+import {
+  closeAuction,
+  startAuctionDeadlineTicker,
+} from "../../src/services/auctionEngine.js";
+import { processExpiredAuctions } from "../../src/workers/auction-expiration.worker.js";
+import { createInitialWallet, reconcileWallets } from "../../src/services/walletService.js";
 
 let app: ReturnType<typeof createApp>;
 let httpServer: http.Server;
@@ -23,6 +28,7 @@ let participantProfileId: string;
 let auctionId: string;
 
 async function resetAndSeedTestState() {
+  await query("DELETE FROM auction_activity");
   await query("DELETE FROM audit_logs");
   await query("DELETE FROM wallet_transactions");
   await query("DELETE FROM bids");
@@ -36,7 +42,7 @@ async function resetAndSeedTestState() {
 
   await query(
     `INSERT INTO event_settings (key, event_status, auction_enabled, initial_owner_kp, default_starting_bid, minimum_increment, auction_duration_seconds)
-     VALUES ('singleton', 'REGISTRATION', TRUE, 5000, 500, 100, 60)`
+     VALUES ('singleton', 'REGISTRATION', TRUE, 5000, 500, 100, 10)`
   );
 
   const hash = await bcrypt.hash("TestPass123!", 10);
@@ -73,7 +79,7 @@ async function resetAndSeedTestState() {
 
   const aRes = await query<{ id: string }>(
     `INSERT INTO auctions (participant_id, status, starting_bid, current_bid, minimum_increment, duration_seconds, queue_order)
-     VALUES ($1, 'SCHEDULED', 500, 0, 100, 60, 1) RETURNING id`,
+     VALUES ($1, 'SCHEDULED', 500, 0, 100, 10, 1) RETURNING id`,
     [participantProfileId]
   );
   auctionId = aRes.rows[0].id;
@@ -158,10 +164,10 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
       .send({ amount: 500, idempotencyKey: "pre-1" });
     expect(preBid.status).toBe(400);
 
-    // Admin starts auction
+    // Owner starts auction
     const startRes = await request(app)
       .post("/api/admin/auction/start")
-      .set("Cookie", adminCookie)
+      .set("Cookie", owner1Cookie)
       .send({ auctionId });
     expect(startRes.status).toBe(200);
 
@@ -223,8 +229,8 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
     expect(w2Reserved.body.wallet.reservedBalance).toBe(700);
     expect(w2Reserved.body.wallet.availableBalance).toBe(4300);
 
-    // Admin pauses auction; bid must fail while paused
-    await request(app).post("/api/admin/auction/pause").set("Cookie", adminCookie).send({ auctionId });
+    // Owner pauses auction; bid must fail while paused
+    await request(app).post("/api/admin/auction/pause").set("Cookie", owner1Cookie).send({ auctionId });
     const pausedBid = await request(app)
       .post(`/api/auctions/${auctionId}/bid`)
       .set("Cookie", owner1Cookie)
@@ -232,10 +238,10 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
     expect(pausedBid.status).toBe(400);
 
     // Resume and close auction
-    await request(app).post("/api/admin/auction/resume").set("Cookie", adminCookie).send({ auctionId });
+    await request(app).post("/api/admin/auction/resume").set("Cookie", owner1Cookie).send({ auctionId });
     const closeRes = await request(app)
       .post("/api/admin/auction/close")
-      .set("Cookie", adminCookie)
+      .set("Cookie", owner1Cookie)
       .send({ auctionId });
     expect(closeRes.status).toBe(200);
     expect(closeRes.body.auction.status).toBe("COMPLETED");
@@ -256,8 +262,8 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
     expect(teamRes.body.roster[0].acquiredPrice).toBe(700);
   });
 
-  it("handles concurrent bids safely without double reservation", async () => {
-    await request(app).post("/api/admin/auction/start").set("Cookie", adminCookie).send({ auctionId });
+  it("handles concurrent bids and duplicate idempotency keys safely without double reservation", async () => {
+    await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
 
     const [r1, r2] = await Promise.all([
       request(app)
@@ -273,59 +279,269 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
     const statuses = [r1.status, r2.status].sort();
     expect(statuses).toEqual([201, 400]);
 
+    // Simultaneous duplicate idempotency keys should deduplicate cleanly
+    const [d1, d2] = await Promise.all([
+      request(app)
+        .post(`/api/auctions/${auctionId}/bid`)
+        .set("Cookie", owner1Cookie)
+        .send({ amount: 700, idempotencyKey: "dup-conc" }),
+      request(app)
+        .post(`/api/auctions/${auctionId}/bid`)
+        .set("Cookie", owner1Cookie)
+        .send({ amount: 700, idempotencyKey: "dup-conc" }),
+    ]);
+    expect([d1.status, d2.status].sort()).toEqual([200, 201]);
+
     const w1 = await request(app).get("/api/wallet").set("Cookie", owner1Cookie);
     const w2 = await request(app).get("/api/wallet").set("Cookie", owner2Cookie);
-    expect(w1.body.wallet.reservedBalance + w2.body.wallet.reservedBalance).toBe(500);
+    expect(w1.body.wallet.reservedBalance).toBe(700);
+    expect(w2.body.wallet.reservedBalance).toBe(0);
   });
 
-  it("rejects bids after auction deadline and triggers anti-sniping extension", async () => {
-    await request(app).post("/api/admin/auction/start").set("Cookie", adminCookie).send({ auctionId });
+  it("resets auction timer to 10s on every valid bid and rejects expired bids", async () => {
+    const startRes = await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
+    expect(startRes.status).toBe(200);
+    expect(startRes.body.auction.duration_seconds).toBe(10);
 
-    // Set ends_at to 5 seconds from now (within 10s anti-sniping window)
-    const soon = new Date(Date.now() + 5000).toISOString();
-    await query("UPDATE auctions SET ends_at = $1 WHERE id = $2", [soon, auctionId]);
+    // Move ends_at to 7s from now (outside old anti-sniping window) and bid -> should reset to ~10s
+    const sevenSecs = new Date(Date.now() + 7000).toISOString();
+    await query("UPDATE auctions SET ends_at = $1 WHERE id = $2", [sevenSecs, auctionId]);
 
-    const bidRes = await request(app)
+    const beforeBid1 = Date.now();
+    const bid1 = await request(app)
       .post(`/api/auctions/${auctionId}/bid`)
       .set("Cookie", owner1Cookie)
-      .send({ amount: 500, idempotencyKey: "snipe-1" });
-    expect(bidRes.status).toBe(201);
-    expect(new Date(bidRes.body.auction.ends_at).getTime()).toBeGreaterThan(new Date(soon).getTime());
+      .send({ amount: 500, idempotencyKey: "reset-1" });
+    const afterBid1 = Date.now();
+    expect(bid1.status).toBe(201);
+    const endsAt1 = new Date(bid1.body.auction.ends_at).getTime();
+    expect(endsAt1).toBeGreaterThanOrEqual(beforeBid1 + 9500);
+    expect(endsAt1).toBeLessThanOrEqual(afterBid1 + 10500);
 
-    // Now expire deadline and verify bid is rejected
+    // Move ends_at to 2s from now and place second bid -> should reset to ~10s (not +15s extension)
+    const twoSecs = new Date(Date.now() + 2000).toISOString();
+    await query("UPDATE auctions SET ends_at = $1 WHERE id = $2", [twoSecs, auctionId]);
+
+    const beforeBid2 = Date.now();
+    const bid2 = await request(app)
+      .post(`/api/auctions/${auctionId}/bid`)
+      .set("Cookie", owner2Cookie)
+      .send({ amount: 600, idempotencyKey: "reset-2" });
+    const afterBid2 = Date.now();
+    expect(bid2.status).toBe(201);
+    expect(bid2.body.bid.bid_sequence).toBe(2);
+    const endsAt2 = new Date(bid2.body.auction.ends_at).getTime();
+    expect(endsAt2).toBeGreaterThanOrEqual(beforeBid2 + 9500);
+    expect(endsAt2).toBeLessThanOrEqual(afterBid2 + 10500);
+
+    // Invalid bid must NOT reset ends_at
+    const invalidBid = await request(app)
+      .post(`/api/auctions/${auctionId}/bid`)
+      .set("Cookie", owner1Cookie)
+      .send({ amount: 650, idempotencyKey: "invalid-inc" });
+    expect(invalidBid.status).toBe(400);
+    const afterInvalid = await request(app).get(`/api/auctions/${auctionId}`).set("Cookie", owner1Cookie);
+    expect(new Date(afterInvalid.body.auction.endsAt).getTime()).toBe(endsAt2);
+
+    // Expire deadline and verify bid is rejected
     const past = new Date(Date.now() - 2000).toISOString();
     await query("UPDATE auctions SET ends_at = $1 WHERE id = $2", [past, auctionId]);
 
     const expiredBid = await request(app)
       .post(`/api/auctions/${auctionId}/bid`)
-      .set("Cookie", owner2Cookie)
-      .send({ amount: 600, idempotencyKey: "expired-1" });
+      .set("Cookie", owner1Cookie)
+      .send({ amount: 700, idempotencyKey: "expired-1" });
     expect(expiredBid.status).toBe(400);
   });
 
+  it("automatically settles expired live auction via deadline ticker", async () => {
+    const ticker = startAuctionDeadlineTicker();
+    try {
+      await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
+      const bidRes = await request(app)
+        .post(`/api/auctions/${auctionId}/bid`)
+        .set("Cookie", owner1Cookie)
+        .send({ amount: 500, idempotencyKey: "auto-settle-1" });
+      expect(bidRes.status).toBe(201);
+
+      await query("UPDATE auctions SET ends_at = $1 WHERE id = $2", [
+        new Date(Date.now() - 200).toISOString(),
+        auctionId,
+      ]);
+
+      // Wait for ticker (500ms interval) to auto-close and settle
+      let settled = false;
+      for (let i = 0; i < 20; i++) {
+        await new Promise((r) => setTimeout(r, 150));
+        const res = await request(app).get(`/api/auctions/${auctionId}`).set("Cookie", owner1Cookie);
+        if (res.body.auction.status === "COMPLETED") {
+          settled = true;
+          expect(res.body.auction.winner.id).toBe(owner1Id);
+          expect(res.body.auction.finalPrice).toBe(500);
+          expect(res.body.bids[0].status).toBe("ACCEPTED");
+          break;
+        }
+      }
+      expect(settled).toBe(true);
+
+      const w1 = await request(app).get("/api/wallet").set("Cookie", owner1Cookie);
+      expect(w1.body.wallet.balance).toBe(4500);
+      expect(w1.body.wallet.reservedBalance).toBe(0);
+      expect(w1.body.wallet.totalSpent).toBe(500);
+      expect(w1.body.wallet.acquiredCount).toBe(1);
+    } finally {
+      ticker.stop();
+    }
+  });
+
+  it("enforces maxParticipantsPerOwner and refunds escrow on auction cancellation", async () => {
+    await query("UPDATE event_settings SET max_participants_per_owner = 1 WHERE key = 'singleton'");
+    await query("UPDATE owner_wallets SET acquired_count = 1 WHERE owner_id = $1", [owner1Id]);
+
+    await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
+    const blockedBid = await request(app)
+      .post(`/api/auctions/${auctionId}/bid`)
+      .set("Cookie", owner1Cookie)
+      .send({ amount: 500, idempotencyKey: "cap-1" });
+    expect(blockedBid.status).toBe(400);
+
+    const okBid = await request(app)
+      .post(`/api/auctions/${auctionId}/bid`)
+      .set("Cookie", owner2Cookie)
+      .send({ amount: 500, idempotencyKey: "cap-ok" });
+    expect(okBid.status).toBe(201);
+
+    const cancelRes = await request(app)
+      .post("/api/admin/auction/cancel")
+      .set("Cookie", owner1Cookie)
+      .send({ auctionId });
+    expect(cancelRes.status).toBe(200);
+    expect(cancelRes.body.auction.status).toBe("CANCELLED");
+
+    const w2 = await request(app).get("/api/wallet").set("Cookie", owner2Cookie);
+    expect(w2.body.wallet.reservedBalance).toBe(0);
+    expect(w2.body.wallet.availableBalance).toBe(5000);
+  });
+
   it("broadcasts authenticated realtime Socket.IO events on bid", async () => {
-    await request(app).post("/api/admin/auction/start").set("Cookie", adminCookie).send({ auctionId });
+    await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
 
     const socket = ioClient(baseUrl, {
       extraHeaders: { Cookie: owner1Cookie },
       transports: ["websocket"],
     });
 
-    const received = new Promise<{ currentBid: number }>((resolve, reject) => {
-      socket.on("connect_error", reject);
-      socket.on("auction:bid", (payload) => resolve(payload));
+    try {
+      const received = new Promise<{ currentBid: number; endsAt: string | null; bid: { bidSequence: number } }>(
+        (resolve, reject) => {
+          socket.on("connect_error", reject);
+          socket.on("auction:bid", (payload) => resolve(payload));
+        }
+      );
+
+      await new Promise<void>((resolve) => socket.on("connect", () => resolve()));
+
+      const bidRes = await request(app)
+        .post(`/api/auctions/${auctionId}/bid`)
+        .set("Cookie", owner2Cookie)
+        .send({ amount: 500, idempotencyKey: "ws-bid-1" });
+      expect(bidRes.status).toBe(201);
+
+      const eventPayload = await received;
+      expect(eventPayload.currentBid).toBe(500);
+      expect(eventPayload.endsAt).toBeTruthy();
+      expect(eventPayload.bid.bidSequence).toBe(1);
+    } finally {
+      socket.disconnect();
+    }
+  });
+
+  it("handles 20 simultaneous bids without duplicate sequences, negative balances, or reconciliation errors", async () => {
+    await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
+
+    const requests = Array.from({ length: 20 }, (_, i) => {
+      const cookie = i % 2 === 0 ? owner1Cookie : owner2Cookie;
+      return request(app)
+        .post(`/api/auctions/${auctionId}/bid`)
+        .set("Cookie", cookie)
+        .send({ amount: 500 + i * 100, idempotencyKey: `burst-${i}` });
     });
+    const responses = await Promise.all(requests);
+    const accepted = responses.filter((r) => r.status === 201);
+    expect(accepted.length).toBeGreaterThanOrEqual(1);
 
-    await new Promise<void>((resolve) => socket.on("connect", () => resolve()));
+    const { rows: bidRows } = await query<{ bid_sequence: number }>(
+      "SELECT bid_sequence FROM bids WHERE auction_id = $1 ORDER BY bid_sequence ASC",
+      [auctionId]
+    );
+    expect(bidRows.map((r) => r.bid_sequence)).toEqual(
+      Array.from({ length: bidRows.length }, (_, idx) => idx + 1)
+    );
 
-    await request(app)
-      .post(`/api/auctions/${auctionId}/bid`)
-      .set("Cookie", owner2Cookie)
-      .send({ amount: 500, idempotencyKey: "ws-bid-1" });
+    await expect(
+      query("UPDATE bids SET amount = 999999 WHERE auction_id = $1", [auctionId])
+    ).rejects.toThrow();
 
-    const eventPayload = await received;
-    expect(eventPayload.currentBid).toBe(500);
-    socket.disconnect();
+    const recRes = await request(app).get("/api/admin/kp/reconciliation").set("Cookie", adminCookie);
+    expect(recRes.status).toBe(200);
+    expect(recRes.body.ok).toBe(true);
+    expect(recRes.body.mismatchCount).toBe(0);
+  });
+
+  it("marks unsold auctions, handles idempotent close workers, and enforces immutability", async () => {
+    const readyRes = await request(app).get("/api/ready");
+    expect(readyRes.status).toBe(200);
+    expect(readyRes.body.database).toBe("connected");
+
+    // Unsold path with immediate deadline recovery via processExpiredAuctions
+    await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
+    await query("UPDATE auctions SET ends_at = $1 WHERE id = $2", [
+      new Date(Date.now() - 500).toISOString(),
+      auctionId,
+    ]);
+    await Promise.all([processExpiredAuctions({ autoAdvanceNext: false }), closeAuction(auctionId, null)]);
+
+    const unsoldRes = await request(app).get(`/api/auctions/${auctionId}`).set("Cookie", owner1Cookie);
+    expect(unsoldRes.body.auction.status).toBe("COMPLETED");
+    expect(unsoldRes.body.auction.finalPrice).toBeNull();
+    expect(unsoldRes.body.auction.participant.auctionStatus).toBe("UNSOLD");
+
+    const recAfterUnsold = await reconcileWallets();
+    expect(recAfterUnsold.ok).toBe(true);
+
+    // Idempotent KP adjustment & discrepancy detection
+    const adj1 = await request(app)
+      .patch(`/api/admin/owners/${owner1Id}`)
+      .set("Cookie", adminCookie)
+      .send({ deltaKP: 500, reason: "Bonus", idempotencyKey: "adj-key-1" });
+    expect(adj1.status).toBe(200);
+    expect(adj1.body.wallet.balance).toBe(5500);
+
+    const adj2 = await request(app)
+      .patch(`/api/admin/owners/${owner1Id}`)
+      .set("Cookie", adminCookie)
+      .send({ deltaKP: 500, reason: "Bonus", idempotencyKey: "adj-key-1" });
+    expect(adj2.status).toBe(200);
+    expect(adj2.body.wallet.balance).toBe(5500);
+
+    // Immutability triggers block updates on wallet_transactions, audit_logs, and core bids fields
+    await expect(
+      query("UPDATE wallet_transactions SET amount = 999999 WHERE owner_id = $1", [owner1Id])
+    ).rejects.toThrow();
+    await expect(query("UPDATE audit_logs SET action = 'TAMPERED'")).rejects.toThrow();
+
+    // Activity persisted in audit_logs under AuctionActivity
+    const { rows: acts } = await query<{ action: string }>(
+      "SELECT action FROM audit_logs WHERE entity_type = 'AuctionActivity' AND entity_id = $1",
+      [auctionId]
+    );
+    expect(acts.map((a) => a.action)).toContain("PLAYER_UNSOLD");
+
+    // Reconciliation catches direct wallet tampering
+    await query("UPDATE owner_wallets SET balance = balance + 123 WHERE owner_id = $1", [owner1Id]);
+    const recTampered = await reconcileWallets();
+    expect(recTampered.ok).toBe(false);
+    expect(recTampered.mismatchCount).toBe(1);
   });
 
   it("normalizes all 6 coding platform URLs/handles on signup and exposes canonical links", async () => {

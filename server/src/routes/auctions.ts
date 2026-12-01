@@ -1,22 +1,14 @@
 import { Router } from "express";
-import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { query } from "../config/db.js";
 import { getEventSettings } from "../services/settingsService.js";
 import { requireAuth, requireRole, type AuthenticatedRequest } from "../middleware/auth.js";
-import { validateBody } from "../middleware/validate.js";
+import { validateBody, validateUuidParam } from "../middleware/validate.js";
 import { AppError } from "../middleware/error.js";
-import { placeBid } from "../services/auctionEngine.js";
+import { bidRateLimiter } from "../middleware/rate-limit.js";
+import { placeBid } from "../services/bidding.service.js";
 
 const router = Router();
-
-const bidLimiter = rateLimit({
-  windowMs: 5000,
-  max: 15,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: "Too many bid requests; slow down" },
-});
 
 interface AuctionJoinRow {
   id: string;
@@ -197,6 +189,7 @@ router.get("/:id", requireAuth, async (req, res, next) => {
       bids: bidRows.map((b) => ({
         id: b.id,
         auctionId: b.auction_id,
+        bidSequence: b.bid_sequence,
         amount: b.amount,
         timestamp: b.timestamp,
         status: b.status,
@@ -225,6 +218,7 @@ router.get("/:id/bids", requireAuth, async (req, res, next) => {
       items: rows.map((b) => ({
         id: b.id,
         auctionId: b.auction_id,
+        bidSequence: b.bid_sequence,
         amount: b.amount,
         timestamp: b.timestamp,
         status: b.status,
@@ -245,16 +239,19 @@ router.post(
   "/:id/bid",
   requireAuth,
   requireRole("OWNER"),
-  bidLimiter,
+  bidRateLimiter,
+  validateUuidParam("id"),
   validateBody(bidSchema),
   async (req: AuthenticatedRequest, res, next) => {
     try {
       const { amount, idempotencyKey } = req.body as z.infer<typeof bidSchema>;
       const result = await placeBid({
         auctionId: String(req.params.id),
-        ownerId: req.user!.id,
-        amount,
+        actor: req.user!,
+        teamMembership: req.teamMembership ?? null,
+        amountKp: amount,
         idempotencyKey,
+        allowLegacyOwnerRole: true,
       });
       res.status(result.deduplicated ? 200 : 201).json(result);
     } catch (err) {
