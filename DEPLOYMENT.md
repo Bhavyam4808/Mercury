@@ -11,23 +11,25 @@
 
 ## 3. Backend (Render or Railway)
 - **Blueprint**: `render.yaml` is provided at the repository root.
-- **Root Directory**: `server`
-- **Build Command**: `npm install && npm run build`
-- **Start Command**: `npm start`
+- **Root Directory**: Repository root (leave blank) so npm workspaces use the root `package-lock.json`
+- **Build Command**: `npm ci --include=dev --workspace=server --include-workspace-root=false && npm --workspace=server run build`
+- **Start Command**: `npm --workspace=server run start`
 - **Health / Readiness Paths**: `/api/v1/health` (liveness) and `/api/v1/ready` (DB connectivity)
 - **Required Environment Variables**:
   - `NODE_ENV=production`
-  - `DATABASE_URL=<supabase-postgres-connection-string>`
+  - `NODE_VERSION=22`
+  - `DATABASE_URL=<supabase-session-pooler-connection-string>`
   - `JWT_SECRET=<random-64-char-secret>`
   - `COOKIE_SECURE=true`
   - `COOKIE_SAME_SITE=none` (required when frontend and backend are on different domains)
   - `CORS_ORIGIN=https://<your-vercel-domain>`
   - `FRONTEND_URL=https://<your-vercel-domain>`
+  - `ENABLE_BACKGROUND_WORKERS=true`
   - `ENABLE_OPENAPI=false`
   - `PLATFORM_SYNC_ENABLED=true`
   - `REDIS_URL=<optional-redis-url-for-multi-instance-socketio>`
   - `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`
-- See `docs/server/README.md` for full Supabase Auth, Redis, and production verification details.
+- See `docs/server/DEPLOYMENT_RENDER.md` for the complete Render & Supabase production runbook (and `docs/server/README.md` for architecture notes).
 
 ## 4. Frontend (Vercel)
 - **Root Directory**: `client`

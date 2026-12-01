@@ -62,6 +62,9 @@ export function initSocket(httpServer: HttpServer): SocketIOServer {
       origin: allowedOrigins,
       credentials: true,
     },
+    pingTimeout: 20_000,
+    pingInterval: 25_000,
+    connectTimeout: 10_000,
   });
 
   void attachRedisAdapterIfConfigured(io);
