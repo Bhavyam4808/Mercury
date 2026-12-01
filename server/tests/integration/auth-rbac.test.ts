@@ -159,6 +159,41 @@ describe("Task 2: Authentication & Centralized RBAC", () => {
     expect(created.rows).toHaveLength(0);
   });
 
+  it("returns participant session profiles in the client shape and respects reveal settings", async () => {
+    await query(
+      `UPDATE event_settings
+       SET reveal_owner_to_participant = FALSE, reveal_auction_status_to_participant = FALSE
+       WHERE key = 'singleton'`
+    );
+    await query(
+      "UPDATE participant_profiles SET owner_id = $1, auction_status = 'SOLD' WHERE id = $2",
+      [ownerId, participantProfileId]
+    );
+
+    const participantMe = await request(app)
+      .get("/api/auth/me")
+      .set("Cookie", participantCookie);
+
+    expect(participantMe.status).toBe(200);
+    expect(participantMe.body.profile).toMatchObject({
+      id: participantProfileId,
+      participantId: "KZ-101",
+      displayName: "Player",
+      profileVerified: true,
+      auctionStatus: "HIDDEN",
+      ownerId: null,
+    });
+    expect(participantMe.body.profile).not.toHaveProperty("participant_id");
+    expect(participantMe.body.profile).not.toHaveProperty("owner_id");
+
+    const [adminMe, ownerMe] = await Promise.all([
+      request(app).get("/api/auth/me").set("Cookie", adminCookie),
+      request(app).get("/api/auth/me").set("Cookie", ownerCookie),
+    ]);
+    expect(adminMe.body.profile).toBeNull();
+    expect(ownerMe.body.profile).toBeNull();
+  });
+
   it("supports /api/v1/auth/session (password & bearer), /me, and /logout", async () => {
     const meRes = await request(app)
       .get("/api/v1/auth/me")

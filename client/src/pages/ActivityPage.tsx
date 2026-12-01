@@ -1,22 +1,36 @@
-import { useEffect, useState } from "react";
-import { api } from "../lib/api";
+import { useCallback, useEffect, useState } from "react";
+import { api, ApiError } from "../lib/api";
 import type { BidItem } from "../lib/types";
 import { DataTable } from "../components/ui/DataTable";
 import { Currency } from "../components/ui/Currency";
 import { Badge } from "../components/ui/Badge";
 import { LoadingState } from "../components/ui/LoadingState";
+import { ErrorState } from "../components/ui/ErrorState";
 
 export function ActivityPage() {
   const [items, setItems] = useState<BidItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  useEffect(() => {
-    api<{ items: BidItem[] }>("/api/auctions/activity/recent")
-      .then((res) => setItems(res.items))
-      .finally(() => setLoading(false));
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await api<{ items: BidItem[] }>("/api/auctions/activity/recent");
+      setItems(res.items);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Unable to load auction activity.");
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
+  useEffect(() => {
+    load();
+  }, [load]);
+
   if (loading) return <LoadingState label="Loading auction activity" />;
+  if (error) return <ErrorState message={error} onRetry={() => void load()} />;
 
   return (
     <div className="space-y-5">

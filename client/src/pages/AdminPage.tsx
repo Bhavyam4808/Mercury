@@ -10,6 +10,7 @@ import { Badge } from "../components/ui/Badge";
 import { DataTable } from "../components/ui/DataTable";
 import { ConfirmationDialog } from "../components/ui/ConfirmationDialog";
 import { LoadingState } from "../components/ui/LoadingState";
+import { ErrorState } from "../components/ui/ErrorState";
 import { useToast } from "../components/ui/Toast";
 
 interface AdminOverview {
@@ -52,6 +53,7 @@ export function AdminPage() {
   const [participants, setParticipants] = useState<ParticipantItem[]>([]);
   const [audits, setAudits] = useState<AuditItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [resetOpen, setResetOpen] = useState(false);
 
   const [newOwner, setNewOwner] = useState({ name: "", email: "", password: "", ownerNumber: "1", initialBalance: "25000" });
@@ -73,6 +75,8 @@ export function AdminPage() {
   });
 
   const loadAll = useCallback(async () => {
+    setLoading(true);
+    setLoadError("");
     try {
       const [ov, au, ow, inv, pa, al] = await Promise.all([
         api<AdminOverview>("/api/admin/overview"),
@@ -88,6 +92,8 @@ export function AdminPage() {
       setOwnerInvites(inv.items);
       setParticipants(pa.items);
       setAudits(al.items);
+    } catch (err) {
+      setLoadError(err instanceof ApiError ? err.message : "Unable to load the Admin Console.");
     } finally {
       setLoading(false);
     }
@@ -191,7 +197,15 @@ export function AdminPage() {
     }
   };
 
-  if (loading || !overview) return <LoadingState label="Loading admin console" />;
+  if (loading) return <LoadingState label="Loading admin console" />;
+  if (loadError || !overview) {
+    return (
+      <ErrorState
+        message={loadError || "Admin Console data is unavailable."}
+        onRetry={() => void loadAll()}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6">

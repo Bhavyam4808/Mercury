@@ -1,12 +1,13 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { io, type Socket } from "socket.io-client";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import type { AuthUser, ParticipantItem } from "./types";
 
 interface AuthContextValue {
   user: AuthUser | null;
   profile: ParticipantItem | null;
   loading: boolean;
+  authError: string | null;
   socket: Socket | null;
   refreshMe: () => Promise<AuthUser | null>;
   logout: () => Promise<void>;
@@ -18,6 +19,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [profile, setProfile] = useState<ParticipantItem | null>(null);
   const [loading, setLoading] = useState(true);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [socket, setSocket] = useState<Socket | null>(null);
 
   const refreshMe = useCallback(async (): Promise<AuthUser | null> => {
@@ -25,10 +27,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const data = await api<{ user: AuthUser; profile: ParticipantItem | null }>("/api/auth/me");
       setUser(data.user);
       setProfile(data.profile);
+      setAuthError(null);
       return data.user;
-    } catch {
-      setUser(null);
-      setProfile(null);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        setUser(null);
+        setProfile(null);
+        setAuthError(null);
+        return null;
+      }
+
+      setAuthError(
+        error instanceof ApiError
+          ? error.message
+          : "The server could not be reached. Check your connection and retry."
+      );
       return null;
     } finally {
       setLoading(false);
@@ -65,10 +78,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     await api("/api/auth/logout", { method: "POST" });
     setUser(null);
     setProfile(null);
+    setAuthError(null);
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, profile, loading, socket, refreshMe, logout }}>
+    <AuthContext.Provider value={{ user, profile, loading, authError, socket, refreshMe, logout }}>
       {children}
     </AuthContext.Provider>
   );

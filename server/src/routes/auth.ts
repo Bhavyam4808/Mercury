@@ -6,6 +6,10 @@ import { getEventSettings, recordAudit } from "../services/settingsService.js";
 import { createInitialWallet } from "../services/walletService.js";
 import { normalizePlatformHandle } from "../utils/platforms.js";
 import {
+  mapParticipantProfile,
+  type ParticipantProfileRow,
+} from "../utils/participantProfile.js";
+import {
   clearAuthCookie,
   requireAuth,
   setAuthCookie,
@@ -169,7 +173,7 @@ router.post("/register", authRateLimiter, validateBody(registerSchema), async (r
       const count = Number(countRes.rows[0]?.count ?? 0);
       const participantId = `KZ-${String(count + 1).padStart(3, "0")}`;
 
-      const profRes = await tx.query(
+      const profRes = await tx.query<ParticipantProfileRow>(
         `INSERT INTO participant_profiles (
            user_id, participant_id, display_name,
            codeforces_handle, codechef_handle, leetcode_handle, hackerrank_handle, gfg_handle, github_username
@@ -190,7 +194,7 @@ router.post("/register", authRateLimiter, validateBody(registerSchema), async (r
 
     res.status(201).json({
       user: created.user,
-      profile: created.profile,
+      profile: mapParticipantProfile(created.profile),
     });
   } catch (err) {
     next(err);
@@ -248,13 +252,21 @@ router.post("/logout", (_req, res) => {
 
 router.get("/me", requireAuth, async (req: AuthenticatedRequest, res) => {
   const user = req.user!;
-  let profile = null;
+  let profile: ReturnType<typeof mapParticipantProfile> | null = null;
   if (user.role === "PARTICIPANT") {
-    const { rows } = await query(
-      "SELECT * FROM participant_profiles WHERE user_id = $1",
+    const { rows } = await query<ParticipantProfileRow>(
+      `SELECT p.*, u.name AS owner_name, u.owner_number
+       FROM participant_profiles p
+       LEFT JOIN users u ON u.id = p.owner_id
+       WHERE p.user_id = $1`,
       [user.id]
     );
-    profile = rows[0] ?? null;
+    if (rows[0]) {
+      const settings = await getEventSettings();
+      profile = mapParticipantProfile(rows[0]);
+      if (!settings.revealOwnerToParticipant) profile.ownerId = null;
+      if (!settings.revealAuctionStatusToParticipant) profile.auctionStatus = "HIDDEN";
+    }
   }
   res.json({
     user: {

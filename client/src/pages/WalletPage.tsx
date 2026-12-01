@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from "react";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import type { OwnerWalletData } from "../lib/types";
 import { WalletCard } from "../components/WalletCard";
 import { DataTable } from "../components/ui/DataTable";
@@ -7,6 +7,7 @@ import { Currency } from "../components/ui/Currency";
 import { Badge } from "../components/ui/Badge";
 import { Pagination } from "../components/ui/Pagination";
 import { LoadingState } from "../components/ui/LoadingState";
+import { ErrorState } from "../components/ui/ErrorState";
 
 interface WalletTx {
   id: string;
@@ -26,9 +27,11 @@ export function WalletPage() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError("");
     try {
       const [wRes, txRes] = await Promise.all([
         api<{ wallet: OwnerWalletData }>("/api/wallet"),
@@ -37,6 +40,8 @@ export function WalletPage() {
       setWallet(wRes.wallet);
       setTxs(txRes.items);
       setTotal(txRes.total);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Unable to load the wallet ledger.");
     } finally {
       setLoading(false);
     }
@@ -47,6 +52,7 @@ export function WalletPage() {
   }, [load]);
 
   if (loading && !wallet) return <LoadingState label="Loading wallet ledger" />;
+  if (error) return <ErrorState message={error} onRetry={() => void load()} />;
 
   return (
     <div className="space-y-6">

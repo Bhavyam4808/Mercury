@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { StatCard } from "../components/ui/StatCard";
 import { Currency } from "../components/ui/Currency";
 import { DataTable } from "../components/ui/DataTable";
 import { LoadingState } from "../components/ui/LoadingState";
+import { ErrorState } from "../components/ui/ErrorState";
 
 interface TeamMember {
   id: string;
@@ -33,15 +34,33 @@ export function MyTeamPage() {
   const { user } = useAuth();
   const [data, setData] = useState<TeamResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  useEffect(() => {
-    if (!user) return;
-    api<TeamResponse>(`/api/owners/${user.id}/team`)
-      .then(setData)
-      .finally(() => setLoading(false));
+  const loadTeam = useCallback(async () => {
+    if (!user) {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+    try {
+      setData(await api<TeamResponse>(`/api/owners/${user.id}/team`));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Unable to load your team.");
+    } finally {
+      setLoading(false);
+    }
   }, [user]);
 
+  useEffect(() => {
+    loadTeam();
+  }, [loadTeam]);
+
   if (loading) return <LoadingState label="Loading team roster" />;
+  if (error || !data) {
+    return <ErrorState message={error || "Team data is unavailable."} onRetry={() => void loadTeam()} />;
+  }
 
   return (
     <div className="space-y-6">

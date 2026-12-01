@@ -8,7 +8,10 @@ interface ErrorStateProps {
 
 export function ErrorState({ message, onRetry }: ErrorStateProps) {
   return (
-    <div className="flex flex-col items-center justify-center rounded-[var(--radius-lg)] border border-[var(--border-hairline)] bg-[var(--status-error-bg)] px-6 py-8 text-center">
+    <div
+      role="alert"
+      className="flex flex-col items-center justify-center rounded-[var(--radius-lg)] border border-[var(--border-hairline)] bg-[var(--status-error-bg)] px-6 py-8 text-center"
+    >
       <AlertCircle className="h-5 w-5 text-[var(--status-error)]" strokeWidth={1.5} />
       <p className="mt-2 text-sm text-[var(--status-error)]">{message}</p>
       {onRetry && (

@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import type {
   AuctionItem,
@@ -19,6 +19,7 @@ import { ChartCard } from "../components/ui/ChartCard";
 import { RatingGraph } from "../components/ui/RatingGraph";
 import { Badge } from "../components/ui/Badge";
 import { LoadingState } from "../components/ui/LoadingState";
+import { ErrorState } from "../components/ui/ErrorState";
 import { EmptyState } from "../components/ui/EmptyState";
 
 interface ActivityEvent {
@@ -37,8 +38,10 @@ export function AuctionGroundPage() {
   const [wallet, setWallet] = useState<OwnerWalletData | null>(null);
   const [activity, setActivity] = useState<ActivityEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   const loadAll = useCallback(async () => {
+    setLoadError("");
     try {
       const [aRes, oRes] = await Promise.all([
         api<{ auctions: AuctionItem[]; liveAuction: AuctionItem | null; liveStats: PlatformStat[] }>(
@@ -62,6 +65,8 @@ export function AuctionGroundPage() {
         const wRes = await api<{ wallet: OwnerWalletData }>("/api/wallet");
         setWallet(wRes.wallet);
       }
+    } catch (err) {
+      setLoadError(err instanceof ApiError ? err.message : "Unable to load the auction ground.");
     } finally {
       setLoading(false);
     }
@@ -144,6 +149,17 @@ export function AuctionGroundPage() {
   }, [socket, loadAll, user?.id, user?.role]);
 
   if (loading) return <LoadingState label="Entering live auction ground" />;
+  if (loadError) {
+    return (
+      <ErrorState
+        message={loadError}
+        onRetry={() => {
+          setLoading(true);
+          void loadAll();
+        }}
+      />
+    );
+  }
 
   const cf = liveStats.find((s) => s.platform === "CODEFORCES");
   const lc = liveStats.find((s) => s.platform === "LEETCODE");

@@ -13,7 +13,11 @@ import { validateBody } from "../middleware/validate.js";
 import { AppError, ERROR_CODES } from "../middleware/error.js";
 import { syncAllPlatformsForParticipant } from "../services/platformSync.js";
 import { uploadAvatarBuffer } from "../services/cloudinary.js";
-import { buildPlatformLinks, normalizePlatformHandle } from "../utils/platforms.js";
+import { normalizePlatformHandle } from "../utils/platforms.js";
+import {
+  mapParticipantProfile,
+  type ParticipantProfileRow,
+} from "../utils/participantProfile.js";
 
 const router = Router();
 const upload = multer({
@@ -27,60 +31,6 @@ const upload = multer({
     cb(null, true);
   },
 });
-
-interface ProfileRow {
-  id: string;
-  user_id: string;
-  participant_id: string;
-  display_name: string;
-  avatar: string;
-  bio: string;
-  codeforces_handle: string;
-  codechef_handle: string;
-  leetcode_handle: string;
-  hackerrank_handle: string;
-  gfg_handle: string;
-  github_username: string;
-  profile_verified: boolean;
-  auction_status: string;
-  owner_id: string | null;
-  owner_name?: string | null;
-  owner_number?: number | null;
-  acquired_price: number;
-  updated_at: string;
-}
-
-function mapProfile(p: ProfileRow) {
-  return {
-    id: p.id,
-    userId: p.user_id,
-    participantId: p.participant_id,
-    displayName: p.display_name,
-    avatar: p.avatar,
-    bio: p.bio,
-    codeforcesHandle: p.codeforces_handle,
-    codechefHandle: p.codechef_handle,
-    leetcodeHandle: p.leetcode_handle,
-    hackerrankHandle: p.hackerrank_handle ?? "",
-    gfgHandle: p.gfg_handle ?? "",
-    githubUsername: p.github_username,
-    platformLinks: buildPlatformLinks({
-      codeforcesHandle: p.codeforces_handle,
-      codechefHandle: p.codechef_handle,
-      leetcodeHandle: p.leetcode_handle,
-      hackerrankHandle: p.hackerrank_handle,
-      gfgHandle: p.gfg_handle,
-      githubUsername: p.github_username,
-    }),
-    profileVerified: p.profile_verified,
-    auctionStatus: p.auction_status,
-    ownerId: p.owner_id
-      ? { id: p.owner_id, name: p.owner_name ?? "", ownerNumber: p.owner_number ?? null }
-      : null,
-    acquiredPrice: p.acquired_price,
-    updatedAt: p.updated_at,
-  };
-}
 
 router.get("/", requireAuth, async (req, res, next) => {
   try {
@@ -110,7 +60,7 @@ router.get("/", requireAuth, async (req, res, next) => {
     }
 
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-    const { rows: profiles } = await query<ProfileRow>(
+    const { rows: profiles } = await query<ParticipantProfileRow>(
       `SELECT p.*, u.name AS owner_name, u.owner_number
        FROM participant_profiles p
        LEFT JOIN users u ON u.id = p.owner_id
@@ -154,7 +104,7 @@ router.get("/", requireAuth, async (req, res, next) => {
       const active = auctionMap.get(p.id) ?? null;
 
       return {
-        ...mapProfile(p),
+        ...mapParticipantProfile(p),
         statsSummary: {
           codeforcesRating: cf?.current_rating ?? null,
           codeforcesMaxRating: cf?.highest_rating ?? null,
@@ -214,7 +164,7 @@ router.get("/", requireAuth, async (req, res, next) => {
 
 router.get("/:id", requireAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
-    const { rows } = await query<ProfileRow>(
+    const { rows } = await query<ParticipantProfileRow>(
       `SELECT p.*, u.name AS owner_name, u.owner_number
        FROM participant_profiles p
        LEFT JOIN users u ON u.id = p.owner_id
@@ -240,7 +190,7 @@ router.get("/:id", requireAuth, async (req: AuthenticatedRequest, res, next) => 
       [row.id]
     );
 
-    const profile = mapProfile(row);
+    const profile = mapParticipantProfile(row);
     if (req.user?.role === "PARTICIPANT") {
       if (!settings.revealOwnerToParticipant) profile.ownerId = null;
       if (!settings.revealAuctionStatusToParticipant) profile.auctionStatus = "HIDDEN";
@@ -289,7 +239,7 @@ router.put(
   validateBody(updateProfileSchema),
   async (req: AuthenticatedRequest, res, next) => {
     try {
-      const { rows } = await query<ProfileRow>(
+      const { rows } = await query<ParticipantProfileRow>(
         "SELECT * FROM participant_profiles WHERE id = $1",
         [req.params.id]
       );
@@ -301,7 +251,7 @@ router.put(
       const body = req.body as z.infer<typeof updateProfileSchema>;
       const verified = req.user!.role === "ADMIN" ? profile.profile_verified : false;
 
-      const updated = await query<ProfileRow>(
+      const updated = await query<ParticipantProfileRow>(
         `UPDATE participant_profiles
          SET display_name = COALESCE($1, display_name),
              bio = COALESCE($2, bio),
@@ -329,7 +279,7 @@ router.put(
         ]
       );
 
-      res.json({ profile: mapProfile(updated.rows[0]) });
+      res.json({ profile: mapParticipantProfile(updated.rows[0]) });
     } catch (err) {
       next(err);
     }
@@ -342,7 +292,7 @@ router.post(
   upload.single("avatar"),
   async (req: AuthenticatedRequest, res, next) => {
     try {
-      const { rows } = await query<ProfileRow>(
+      const { rows } = await query<ParticipantProfileRow>(
         "SELECT * FROM participant_profiles WHERE id = $1",
         [req.params.id]
       );
@@ -353,12 +303,12 @@ router.post(
       if (!req.file) throw new AppError("No avatar image provided", 400);
 
       const uploaded = await uploadAvatarBuffer(req.file.buffer, profile.participant_id);
-      const updated = await query<ProfileRow>(
+      const updated = await query<ParticipantProfileRow>(
         "UPDATE participant_profiles SET avatar = $1, updated_at = NOW() WHERE id = $2 RETURNING *",
         [uploaded.url, profile.id]
       );
 
-      res.json({ avatar: uploaded.url, profile: mapProfile(updated.rows[0]) });
+      res.json({ avatar: uploaded.url, profile: mapParticipantProfile(updated.rows[0]) });
     } catch (err) {
       next(err);
     }
@@ -367,7 +317,7 @@ router.post(
 
 router.post("/:id/sync", requireAuth, async (req: AuthenticatedRequest, res, next) => {
   try {
-    const { rows } = await query<ProfileRow>(
+    const { rows } = await query<ParticipantProfileRow>(
       "SELECT * FROM participant_profiles WHERE id = $1",
       [req.params.id]
     );
@@ -385,7 +335,7 @@ router.post("/:id/sync", requireAuth, async (req: AuthenticatedRequest, res, nex
 
 router.delete("/:id", requireAuth, requireAdmin, async (req, res, next) => {
   try {
-    const { rows } = await query<ProfileRow>(
+    const { rows } = await query<ParticipantProfileRow>(
       "UPDATE participant_profiles SET auction_status = 'WITHDRAWN', updated_at = NOW() WHERE id = $1 RETURNING *",
       [req.params.id]
     );

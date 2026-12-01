@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../lib/api";
+import { api, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import type { AuctionItem, BidItem, OwnerWalletData, ParticipantItem } from "../lib/types";
 import { StatCard } from "../components/ui/StatCard";
@@ -9,6 +9,7 @@ import { Button } from "../components/ui/Button";
 import { WalletCard } from "../components/WalletCard";
 import { BidHistory } from "../components/BidHistory";
 import { LoadingState } from "../components/ui/LoadingState";
+import { ErrorState } from "../components/ui/ErrorState";
 import { Badge } from "../components/ui/Badge";
 
 export function DashboardPage() {
@@ -18,31 +19,38 @@ export function DashboardPage() {
   const [recentBids, setRecentBids] = useState<BidItem[]>([]);
   const [availableCount, setAvailableCount] = useState<number>(0);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  useEffect(() => {
-    async function load() {
-      try {
-        const [auctionsRes, playersRes, activityRes] = await Promise.all([
-          api<{ liveAuction: AuctionItem | null }>("/api/auctions"),
-          api<{ total: number; items: ParticipantItem[] }>("/api/participants?status=AVAILABLE&limit=1"),
-          api<{ items: BidItem[] }>("/api/auctions/activity/recent"),
-        ]);
-        setLiveAuction(auctionsRes.liveAuction);
-        setAvailableCount(playersRes.total);
-        setRecentBids(activityRes.items.slice(0, 8));
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [auctionsRes, playersRes, activityRes] = await Promise.all([
+        api<{ liveAuction: AuctionItem | null }>("/api/auctions"),
+        api<{ total: number; items: ParticipantItem[] }>("/api/participants?status=AVAILABLE&limit=1"),
+        api<{ items: BidItem[] }>("/api/auctions/activity/recent"),
+      ]);
+      setLiveAuction(auctionsRes.liveAuction);
+      setAvailableCount(playersRes.total);
+      setRecentBids(activityRes.items.slice(0, 8));
 
-        if (user?.role === "OWNER") {
-          const wRes = await api<{ wallet: OwnerWalletData }>("/api/wallet");
-          setWallet(wRes.wallet);
-        }
-      } finally {
-        setLoading(false);
+      if (user?.role === "OWNER") {
+        const wRes = await api<{ wallet: OwnerWalletData }>("/api/wallet");
+        setWallet(wRes.wallet);
       }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Unable to load the dashboard.");
+    } finally {
+      setLoading(false);
     }
-    load();
   }, [user?.role]);
 
+  useEffect(() => {
+    load();
+  }, [load]);
+
   if (loading) return <LoadingState label="Loading dashboard" />;
+  if (error) return <ErrorState message={error} onRetry={() => void load()} />;
 
   return (
     <div className="space-y-6">

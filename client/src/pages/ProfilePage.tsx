@@ -1,15 +1,16 @@
 import { useEffect, useState, type FormEvent, type ChangeEvent } from "react";
 import { Upload, RefreshCw, ExternalLink } from "lucide-react";
+import { Link } from "react-router-dom";
 import { api, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { CODING_PLATFORMS, getPlatformProfileUrl } from "../lib/platforms";
 import { Button } from "../components/ui/Button";
 import { Badge } from "../components/ui/Badge";
 import { useToast } from "../components/ui/Toast";
-import { LoadingState } from "../components/ui/LoadingState";
+import { EmptyState } from "../components/ui/EmptyState";
 
 export function ProfilePage() {
-  const { profile, refreshMe } = useAuth();
+  const { profile, user, refreshMe } = useAuth();
   const { pushToast } = useToast();
   const [form, setForm] = useState({
     displayName: "",
@@ -40,7 +41,26 @@ export function ProfilePage() {
     }
   }, [profile]);
 
-  if (!profile) return <LoadingState label="Loading profile" />;
+  if (!profile) {
+    return (
+      <div className="mx-auto max-w-2xl">
+        <EmptyState
+          title="Participant profile unavailable"
+          description="Your account is signed in, but no participant profile is linked to it. Ask an Admin to verify your registration."
+          action={
+            <Link
+              to="/dashboard"
+              className="text-xs font-medium text-[var(--text-primary)] underline underline-offset-2"
+            >
+              Return to dashboard
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
+
+  const displayName = profile.displayName?.trim() || user?.name || "Participant";
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
@@ -112,12 +132,12 @@ export function ProfilePage() {
         {profile.avatar ? (
           <img
             src={profile.avatar}
-            alt={profile.displayName}
+            alt={displayName}
             className="h-14 w-14 rounded-full border border-[var(--border-hairline)] object-cover grayscale"
           />
         ) : (
           <div className="flex h-14 w-14 items-center justify-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface-secondary)] font-mono text-sm">
-            {profile.displayName.slice(0, 2)}
+            {displayName.slice(0, 2)}
           </div>
         )}
         <div className="flex flex-wrap items-center gap-3">
