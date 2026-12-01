@@ -9,6 +9,7 @@ import { AppError } from "../middleware/error.js";
 import { adjustWalletBalance, createInitialWallet } from "../services/walletService.js";
 import { closeAuction, type AuctionRow } from "../services/auctionEngine.js";
 import { emitAuctionEvent } from "../socket.js";
+import { normalizePlatformHandle } from "../utils/platforms.js";
 
 const router = Router();
 router.use(requireAuth, requireRole("ADMIN"));
@@ -140,10 +141,12 @@ const createParticipantSchema = z.object({
   name: z.string().trim().min(2).max(100),
   email: z.string().trim().email().toLowerCase(),
   password: z.string().min(8).max(128).optional().default("KaizenPlayer123!"),
-  codeforcesHandle: z.string().trim().max(60).optional().default(""),
-  codechefHandle: z.string().trim().max(60).optional().default(""),
-  leetcodeHandle: z.string().trim().max(60).optional().default(""),
-  githubUsername: z.string().trim().max(60).optional().default(""),
+  codeforcesHandle: z.string().trim().max(200).optional().default(""),
+  codechefHandle: z.string().trim().max(200).optional().default(""),
+  leetcodeHandle: z.string().trim().max(200).optional().default(""),
+  hackerrankHandle: z.string().trim().max(200).optional().default(""),
+  gfgHandle: z.string().trim().max(200).optional().default(""),
+  githubUsername: z.string().trim().max(200).optional().default(""),
   profileVerified: z.boolean().optional().default(true),
 });
 
@@ -154,6 +157,12 @@ router.post(
     try {
       const body = req.body as z.infer<typeof createParticipantSchema>;
       const passwordHash = await bcrypt.hash(body.password, 10);
+      const cfHandle = normalizePlatformHandle(body.codeforcesHandle, "codeforces");
+      const ccHandle = normalizePlatformHandle(body.codechefHandle, "codechef");
+      const lcHandle = normalizePlatformHandle(body.leetcodeHandle, "leetcode");
+      const hrHandle = normalizePlatformHandle(body.hackerrankHandle, "hackerrank");
+      const gfgHandle = normalizePlatformHandle(body.gfgHandle, "geeksforgeeks");
+      const ghUser = normalizePlatformHandle(body.githubUsername, "github");
 
       const created = await withTransaction(async (tx) => {
         const userRes = await tx.query<{ id: string }>(
@@ -168,16 +177,19 @@ router.post(
 
         const profRes = await tx.query(
           `INSERT INTO participant_profiles (
-             user_id, participant_id, display_name, codeforces_handle, codechef_handle, leetcode_handle, github_username, profile_verified
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+             user_id, participant_id, display_name,
+             codeforces_handle, codechef_handle, leetcode_handle, hackerrank_handle, gfg_handle, github_username, profile_verified
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
           [
             userRes.rows[0].id,
             participantId,
             body.name,
-            body.codeforcesHandle,
-            body.codechefHandle,
-            body.leetcodeHandle,
-            body.githubUsername,
+            cfHandle,
+            ccHandle,
+            lcHandle,
+            hrHandle,
+            gfgHandle,
+            ghUser,
             body.profileVerified,
           ]
         );
@@ -656,6 +668,124 @@ router.post("/reset", async (req: AuthenticatedRequest, res, next) => {
     });
 
     await recordAudit("EVENT_RESET", req.user!.id, "EventSettings", "singleton");
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/owner-invites", async (_req, res, next) => {
+  try {
+    const { rows } = await query(
+      `SELECT i.*, u.name AS claimed_user_name, u.owner_number AS claimed_owner_number
+       FROM owner_invites i
+       LEFT JOIN users u ON u.id = i.claimed_user_id
+       ORDER BY i.owner_number ASC NULLS LAST, i.created_at ASC`
+    );
+    res.json({
+      items: rows.map((r) => ({
+        id: r.id,
+        email: r.email,
+        ownerName: r.owner_name,
+        ownerNumber: r.owner_number,
+        initialBalance: r.initial_balance,
+        claimedUserId: r.claimed_user_id,
+        claimedUserName: r.claimed_user_name ?? null,
+        claimedAt: r.claimed_at,
+        createdAt: r.created_at,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const ownerInviteSchema = z.object({
+  email: z.string().trim().email().toLowerCase().optional(),
+  emails: z.array(z.string().trim().email().toLowerCase()).optional(),
+  ownerName: z.string().trim().max(100).optional().default(""),
+  ownerNumber: z.number().int().min(1).max(10).nullable().optional(),
+  initialBalance: z.number().int().min(0).nullable().optional(),
+});
+
+router.post(
+  "/owner-invites",
+  validateBody(ownerInviteSchema),
+  async (req: AuthenticatedRequest, res, next) => {
+    try {
+      const body = req.body as z.infer<typeof ownerInviteSchema>;
+      const list = [
+        ...(body.email ? [body.email] : []),
+        ...(body.emails ?? []),
+      ].filter((v, idx, arr) => arr.indexOf(v) === idx);
+
+      if (list.length === 0) {
+        throw new AppError("Provide at least one valid owner email", 400);
+      }
+      if (list.length > 1 && body.ownerNumber) {
+        throw new AppError("Owner slot number can only be assigned for a single invite", 400);
+      }
+
+      const createdItems = await withTransaction(async (tx) => {
+        const inserted: unknown[] = [];
+        for (const mail of list) {
+          const existingUser = await tx.query(
+            "SELECT id FROM users WHERE LOWER(email) = LOWER($1)",
+            [mail]
+          );
+          if (existingUser.rows.length > 0) {
+            throw new AppError(`Email ${mail} is already registered as a user`, 409);
+          }
+
+          const { rows } = await tx.query(
+            `INSERT INTO owner_invites (email, owner_name, owner_number, initial_balance, invited_by)
+             VALUES ($1, $2, $3, $4, $5)
+             ON CONFLICT (email) DO UPDATE SET
+               owner_name = CASE WHEN EXCLUDED.owner_name <> '' THEN EXCLUDED.owner_name ELSE owner_invites.owner_name END,
+               owner_number = COALESCE(EXCLUDED.owner_number, owner_invites.owner_number),
+               initial_balance = COALESCE(EXCLUDED.initial_balance, owner_invites.initial_balance),
+               updated_at = NOW()
+             RETURNING *`,
+            [
+              mail,
+              list.length === 1 ? body.ownerName : "",
+              list.length === 1 ? (body.ownerNumber ?? null) : null,
+              body.initialBalance ?? null,
+              req.user!.id,
+            ]
+          );
+          inserted.push(rows[0]);
+        }
+        return inserted;
+      });
+
+      await recordAudit("OWNER_INVITES_ADDED", req.user!.id, "OwnerInvite", "batch", {
+        count: createdItems.length,
+        emails: list,
+      });
+
+      res.status(201).json({ items: createdItems });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+router.delete("/owner-invites/:id", async (req: AuthenticatedRequest, res, next) => {
+  try {
+    const { rows } = await query<{ id: string; email: string; claimed_user_id: string | null }>(
+      "SELECT id, email, claimed_user_id FROM owner_invites WHERE id = $1",
+      [req.params.id]
+    );
+    const invite = rows[0];
+    if (!invite) throw new AppError("Owner invite not found", 404);
+    if (invite.claimed_user_id) {
+      throw new AppError("Cannot remove an owner email that has already signed up", 400);
+    }
+    await query("DELETE FROM owner_invites WHERE id = $1", [invite.id]);
+    await recordAudit("OWNER_INVITE_REMOVED", req.user!.id, "OwnerInvite", invite.id, {
+      email: invite.email,
+    });
     res.json({ ok: true });
   } catch (err) {
     next(err);

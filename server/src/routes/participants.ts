@@ -8,6 +8,7 @@ import { validateBody } from "../middleware/validate.js";
 import { AppError } from "../middleware/error.js";
 import { syncAllPlatformsForParticipant } from "../services/platformSync.js";
 import { uploadAvatarBuffer } from "../services/cloudinary.js";
+import { buildPlatformLinks, normalizePlatformHandle } from "../utils/platforms.js";
 
 const router = Router();
 const upload = multer({
@@ -32,6 +33,8 @@ interface ProfileRow {
   codeforces_handle: string;
   codechef_handle: string;
   leetcode_handle: string;
+  hackerrank_handle: string;
+  gfg_handle: string;
   github_username: string;
   profile_verified: boolean;
   auction_status: string;
@@ -53,7 +56,17 @@ function mapProfile(p: ProfileRow) {
     codeforcesHandle: p.codeforces_handle,
     codechefHandle: p.codechef_handle,
     leetcodeHandle: p.leetcode_handle,
+    hackerrankHandle: p.hackerrank_handle ?? "",
+    gfgHandle: p.gfg_handle ?? "",
     githubUsername: p.github_username,
+    platformLinks: buildPlatformLinks({
+      codeforcesHandle: p.codeforces_handle,
+      codechefHandle: p.codechef_handle,
+      leetcodeHandle: p.leetcode_handle,
+      hackerrankHandle: p.hackerrank_handle,
+      gfgHandle: p.gfg_handle,
+      githubUsername: p.github_username,
+    }),
     profileVerified: p.profile_verified,
     auctionStatus: p.auction_status,
     ownerId: p.owner_id
@@ -87,7 +100,7 @@ router.get("/", requireAuth, async (req, res, next) => {
       params.push(`%${search.trim()}%`);
       const idx = params.length;
       conditions.push(
-        `(p.display_name ILIKE $${idx} OR p.participant_id ILIKE $${idx} OR p.codeforces_handle ILIKE $${idx} OR p.leetcode_handle ILIKE $${idx} OR p.codechef_handle ILIKE $${idx})`
+        `(p.display_name ILIKE $${idx} OR p.participant_id ILIKE $${idx} OR p.codeforces_handle ILIKE $${idx} OR p.leetcode_handle ILIKE $${idx} OR p.codechef_handle ILIKE $${idx} OR p.hackerrank_handle ILIKE $${idx} OR p.gfg_handle ILIKE $${idx} OR p.github_username ILIKE $${idx})`
       );
     }
 
@@ -257,10 +270,12 @@ router.get("/:id", requireAuth, async (req: AuthenticatedRequest, res, next) => 
 const updateProfileSchema = z.object({
   displayName: z.string().trim().min(2).max(100).optional(),
   bio: z.string().trim().max(500).optional(),
-  codeforcesHandle: z.string().trim().max(60).optional(),
-  codechefHandle: z.string().trim().max(60).optional(),
-  leetcodeHandle: z.string().trim().max(60).optional(),
-  githubUsername: z.string().trim().max(60).optional(),
+  codeforcesHandle: z.string().trim().max(200).optional(),
+  codechefHandle: z.string().trim().max(200).optional(),
+  leetcodeHandle: z.string().trim().max(200).optional(),
+  hackerrankHandle: z.string().trim().max(200).optional(),
+  gfgHandle: z.string().trim().max(200).optional(),
+  githubUsername: z.string().trim().max(200).optional(),
 });
 
 router.put(
@@ -291,18 +306,22 @@ router.put(
              codeforces_handle = COALESCE($3, codeforces_handle),
              codechef_handle = COALESCE($4, codechef_handle),
              leetcode_handle = COALESCE($5, leetcode_handle),
-             github_username = COALESCE($6, github_username),
-             profile_verified = $7,
+             hackerrank_handle = COALESCE($6, hackerrank_handle),
+             gfg_handle = COALESCE($7, gfg_handle),
+             github_username = COALESCE($8, github_username),
+             profile_verified = $9,
              updated_at = NOW()
-         WHERE id = $8
+         WHERE id = $10
          RETURNING *`,
         [
           body.displayName ?? null,
           body.bio ?? null,
-          body.codeforcesHandle ?? null,
-          body.codechefHandle ?? null,
-          body.leetcodeHandle ?? null,
-          body.githubUsername ?? null,
+          body.codeforcesHandle !== undefined ? normalizePlatformHandle(body.codeforcesHandle, "codeforces") : null,
+          body.codechefHandle !== undefined ? normalizePlatformHandle(body.codechefHandle, "codechef") : null,
+          body.leetcodeHandle !== undefined ? normalizePlatformHandle(body.leetcodeHandle, "leetcode") : null,
+          body.hackerrankHandle !== undefined ? normalizePlatformHandle(body.hackerrankHandle, "hackerrank") : null,
+          body.gfgHandle !== undefined ? normalizePlatformHandle(body.gfgHandle, "geeksforgeeks") : null,
+          body.githubUsername !== undefined ? normalizePlatformHandle(body.githubUsername, "github") : null,
           verified,
           profile.id,
         ]

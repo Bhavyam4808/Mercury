@@ -28,6 +28,7 @@ async function resetAndSeedTestState() {
   await query("DELETE FROM bids");
   await query("DELETE FROM auctions");
   await query("DELETE FROM platform_stats");
+  await query("DELETE FROM owner_invites");
   await query("DELETE FROM owner_wallets");
   await query("DELETE FROM participant_profiles");
   await query("DELETE FROM event_settings");
@@ -325,5 +326,79 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
     const eventPayload = await received;
     expect(eventPayload.currentBid).toBe(500);
     socket.disconnect();
+  });
+
+  it("normalizes all 6 coding platform URLs/handles on signup and exposes canonical links", async () => {
+    const reg = await request(app).post("/api/auth/register").send({
+      role: "PARTICIPANT",
+      name: "Link Tester",
+      email: "links@test.local",
+      password: "Password123!",
+      codeforcesHandle: "https://codeforces.com/profile/tourist",
+      leetcodeHandle: "https://leetcode.com/u/neal_wu/",
+      codechefHandle: "https://www.codechef.com/users/gennady_cc",
+      hackerrankHandle: "https://www.hackerrank.com/profile/hr_coder",
+      gfgHandle: "https://www.geeksforgeeks.org/user/gfg_coder/",
+      githubUsername: "https://github.com/torvalds",
+    });
+    expect(reg.status).toBe(201);
+    const cookie = reg.headers["set-cookie"][0].split(";")[0];
+
+    const detail = await request(app)
+      .get(`/api/participants/${reg.body.profile.id}`)
+      .set("Cookie", cookie);
+    expect(detail.status).toBe(200);
+    expect(detail.body.profile.codeforcesHandle).toBe("tourist");
+    expect(detail.body.profile.leetcodeHandle).toBe("neal_wu");
+    expect(detail.body.profile.codechefHandle).toBe("gennady_cc");
+    expect(detail.body.profile.hackerrankHandle).toBe("hr_coder");
+    expect(detail.body.profile.gfgHandle).toBe("gfg_coder");
+    expect(detail.body.profile.githubUsername).toBe("torvalds");
+    expect(detail.body.profile.platformLinks).toEqual({
+      codeforces: "https://codeforces.com/profile/tourist",
+      leetcode: "https://leetcode.com/u/neal_wu/",
+      codechef: "https://www.codechef.com/users/gennady_cc",
+      hackerrank: "https://www.hackerrank.com/profile/hr_coder",
+      geeksforgeeks: "https://www.geeksforgeeks.org/user/gfg_coder/",
+      github: "https://github.com/torvalds",
+    });
+  });
+
+  it("allows Admin to pre-register owner emails, lets invited owners sign up, and rejects unapproved owner signups", async () => {
+    const unapproved = await request(app).post("/api/auth/register").send({
+      role: "OWNER",
+      name: "Rogue Team",
+      email: "rogue@test.local",
+      password: "Password123!",
+    });
+    expect(unapproved.status).toBe(403);
+
+    const inviteRes = await request(app)
+      .post("/api/admin/owner-invites")
+      .set("Cookie", adminCookie)
+      .send({
+        emails: ["newowner@test.local"],
+        ownerName: "Team Three",
+        ownerNumber: 3,
+        initialBalance: 25000,
+      });
+    expect(inviteRes.status).toBe(201);
+
+    const ownerSignup = await request(app).post("/api/auth/register").send({
+      role: "OWNER",
+      name: "Team Three",
+      email: "newowner@test.local",
+      password: "Password123!",
+    });
+    expect(ownerSignup.status).toBe(201);
+    expect(ownerSignup.body.user.role).toBe("OWNER");
+    expect(ownerSignup.body.user.ownerNumber).toBe(3);
+    expect(ownerSignup.body.wallet.balance).toBe(25000);
+
+    const listInvites = await request(app)
+      .get("/api/admin/owner-invites")
+      .set("Cookie", adminCookie);
+    expect(listInvites.status).toBe(200);
+    expect(listInvites.body.items[0].claimedUserId).toBe(ownerSignup.body.user.id);
   });
 });

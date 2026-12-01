@@ -1,7 +1,13 @@
 import { env } from "../config/env.js";
 import { query } from "../config/db.js";
 
-export type PlatformName = "CODEFORCES" | "CODECHEF" | "LEETCODE" | "GITHUB";
+export type PlatformName =
+  | "CODEFORCES"
+  | "CODECHEF"
+  | "LEETCODE"
+  | "GITHUB"
+  | "HACKERRANK"
+  | "GEEKSFORGEEKS";
 const FETCH_TIMEOUT_MS = 8000;
 
 async function fetchJson(url: string, init?: RequestInit): Promise<unknown> {
@@ -305,20 +311,117 @@ export async function syncCodeChef(participantId: string, handle: string) {
   });
 }
 
+export async function syncHackerRank(participantId: string, handle: string) {
+  if (!handle) {
+    return upsertStat({
+      participantId,
+      platform: "HACKERRANK",
+      handle: "",
+      syncStatus: "UNAVAILABLE",
+      errorMessage: "No HackerRank handle configured",
+    });
+  }
+
+  try {
+    const badgesRes = (await fetchJson(
+      `https://www.hackerrank.com/rest/hackers/${encodeURIComponent(handle)}/badges`,
+      { headers: { "User-Agent": "kaizen-arena", Accept: "application/json" } }
+    )) as { models?: Array<{ badge_name?: string; stars?: number; solved?: number }> };
+
+    const models = Array.isArray(badgesRes?.models) ? badgesRes.models : [];
+    const totalStars = models.reduce((sum, b) => sum + (b.stars ?? 0), 0);
+    const totalSolved = models.reduce((sum, b) => sum + (b.solved ?? 0), 0);
+
+    return upsertStat({
+      participantId,
+      platform: "HACKERRANK",
+      handle,
+      totalSolved: totalSolved > 0 ? totalSolved : null,
+      rank: totalStars > 0 ? `${totalStars}★ badges` : "",
+      extraStats: { badgesCount: models.length, totalStars },
+      syncStatus: "SYNCED",
+      touchSyncedAt: true,
+    });
+  } catch (err) {
+    return upsertStat({
+      participantId,
+      platform: "HACKERRANK",
+      handle,
+      syncStatus: "UNAVAILABLE",
+      errorMessage: err instanceof Error ? err.message : "HackerRank public stats unavailable",
+    });
+  }
+}
+
+export async function syncGeeksforGeeks(participantId: string, handle: string) {
+  if (!handle) {
+    return upsertStat({
+      participantId,
+      platform: "GEEKSFORGEEKS",
+      handle: "",
+      syncStatus: "UNAVAILABLE",
+      errorMessage: "No GeeksforGeeks handle configured",
+    });
+  }
+
+  try {
+    const res = (await fetchJson(
+      `https://practiceapi.geeksforgeeks.org/api/vr/user-profile/${encodeURIComponent(handle)}/`,
+      { headers: { "User-Agent": "kaizen-arena", Accept: "application/json" } }
+    )) as {
+      data?: {
+        total_problems_solved?: number;
+        coding_score?: number;
+        institute_rank?: string | number;
+      };
+    };
+
+    if (!res?.data) {
+      throw new Error("GeeksforGeeks profile unavailable");
+    }
+
+    return upsertStat({
+      participantId,
+      platform: "GEEKSFORGEEKS",
+      handle,
+      currentRating: res.data.coding_score ?? null,
+      highestRating: res.data.coding_score ?? null,
+      rank: res.data.institute_rank ? `Rank #${res.data.institute_rank}` : "",
+      totalSolved: res.data.total_problems_solved ?? null,
+      syncStatus: "SYNCED",
+      touchSyncedAt: true,
+    });
+  } catch (err) {
+    return upsertStat({
+      participantId,
+      platform: "GEEKSFORGEEKS",
+      handle,
+      syncStatus: "UNAVAILABLE",
+      errorMessage: err instanceof Error ? err.message : "GeeksforGeeks public stats unavailable",
+    });
+  }
+}
+
 export async function syncAllPlatformsForParticipant(participantId: string, platforms?: PlatformName[]) {
   const { rows } = await query<{
     id: string;
     codeforces_handle: string;
     codechef_handle: string;
     leetcode_handle: string;
+    hackerrank_handle: string;
+    gfg_handle: string;
     github_username: string;
-  }>("SELECT id, codeforces_handle, codechef_handle, leetcode_handle, github_username FROM participant_profiles WHERE id = $1", [
-    participantId,
-  ]);
+  }>(
+    `SELECT id, codeforces_handle, codechef_handle, leetcode_handle, hackerrank_handle, gfg_handle, github_username
+     FROM participant_profiles WHERE id = $1`,
+    [participantId]
+  );
   const profile = rows[0];
   if (!profile) throw new Error("Participant profile not found");
 
-  const targets = platforms ?? (["CODEFORCES", "CODECHEF", "LEETCODE", "GITHUB"] as PlatformName[]);
+  const targets =
+    platforms ??
+    (["CODEFORCES", "CODECHEF", "LEETCODE", "HACKERRANK", "GEEKSFORGEEKS", "GITHUB"] as PlatformName[]);
   return Promise.all(
     targets.map((platform) => {
       switch (platform) {
@@ -328,6 +431,10 @@ export async function syncAllPlatformsForParticipant(participantId: string, plat
           return syncCodeChef(participantId, profile.codechef_handle);
         case "LEETCODE":
           return syncLeetCode(participantId, profile.leetcode_handle);
+        case "HACKERRANK":
+          return syncHackerRank(participantId, profile.hackerrank_handle);
+        case "GEEKSFORGEEKS":
+          return syncGeeksforGeeks(participantId, profile.gfg_handle);
         case "GITHUB":
           return syncGitHub(participantId, profile.github_username);
       }

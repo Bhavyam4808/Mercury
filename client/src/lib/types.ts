@@ -24,7 +24,7 @@ export interface RatingPoint {
 
 export interface PlatformStat {
   id: string;
-  platform: "CODEFORCES" | "CODECHEF" | "LEETCODE" | "GITHUB";
+  platform: "CODEFORCES" | "CODECHEF" | "LEETCODE" | "GITHUB" | "HACKERRANK" | "GEEKSFORGEEKS";
   handle: string;
   currentRating: number | null;
   highestRating: number | null;
@@ -33,11 +33,20 @@ export interface PlatformStat {
   contestCount: number | null;
   ratingHistory: RatingPoint[];
   difficultyStats?: { easy?: number; medium?: number; hard?: number };
-  extraStats?: { publicRepos?: number; totalStars?: number; languages?: string[] };
+  extraStats?: { publicRepos?: number; totalStars?: number; languages?: string[]; badgesCount?: number };
   isMockData: boolean;
   lastSyncedAt: string | null;
   syncStatus: "SYNCED" | "UNAVAILABLE" | "ERROR" | "PENDING";
   errorMessage: string;
+}
+
+export interface PlatformLinks {
+  codeforces: string | null;
+  codechef: string | null;
+  leetcode: string | null;
+  hackerrank: string | null;
+  geeksforgeeks: string | null;
+  github: string | null;
 }
 
 export interface ParticipantItem {
@@ -49,7 +58,10 @@ export interface ParticipantItem {
   codeforcesHandle: string;
   codechefHandle: string;
   leetcodeHandle: string;
+  hackerrankHandle?: string;
+  gfgHandle?: string;
   githubUsername: string;
+  platformLinks?: PlatformLinks;
   profileVerified: boolean;
   auctionStatus: ParticipantAuctionStatus;
   ownerId?: { id: string; name: string; ownerNumber?: number | null } | null;
@@ -95,6 +107,18 @@ export interface OwnerSummary {
   acquiredCount: number;
 }
 
+export interface OwnerInviteItem {
+  id: string;
+  email: string;
+  ownerName: string;
+  ownerNumber: number | null;
+  initialBalance: number | null;
+  claimedUserId: string | null;
+  claimedUserName: string | null;
+  claimedAt: string | null;
+  createdAt: string;
+}
+
 export interface AuctionItem {
   id: string;
   status: AuctionStatus;
@@ -115,6 +139,8 @@ export interface AuctionItem {
     codeforcesHandle: string;
     codechefHandle: string;
     leetcodeHandle: string;
+    hackerrankHandle?: string;
+    gfgHandle?: string;
     githubUsername: string;
     profileVerified: boolean;
     auctionStatus: ParticipantAuctionStatus;

@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS participant_profiles (
   codechef_handle TEXT NOT NULL DEFAULT '',
   leetcode_handle TEXT NOT NULL DEFAULT '',
   github_username TEXT NOT NULL DEFAULT '',
+  hackerrank_handle TEXT NOT NULL DEFAULT '',
+  gfg_handle TEXT NOT NULL DEFAULT '',
   profile_verified BOOLEAN NOT NULL DEFAULT FALSE,
   auction_status TEXT NOT NULL DEFAULT 'AVAILABLE' CHECK (auction_status IN ('AVAILABLE', 'LIVE', 'SOLD', 'UNSOLD', 'WITHDRAWN')),
   owner_id UUID REFERENCES users(id) ON DELETE SET NULL,
@@ -42,7 +44,7 @@ CREATE INDEX IF NOT EXISTS idx_participants_owner ON participant_profiles(owner_
 CREATE TABLE IF NOT EXISTS platform_stats (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   participant_id UUID NOT NULL REFERENCES participant_profiles(id) ON DELETE CASCADE,
-  platform TEXT NOT NULL CHECK (platform IN ('CODEFORCES', 'CODECHEF', 'LEETCODE', 'GITHUB')),
+  platform TEXT NOT NULL CHECK (platform IN ('CODEFORCES', 'CODECHEF', 'LEETCODE', 'GITHUB', 'HACKERRANK', 'GEEKSFORGEEKS')),
   handle TEXT NOT NULL DEFAULT '',
   current_rating INT,
   highest_rating INT,
@@ -159,6 +161,21 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_logs(timestamp DESC);
 
+CREATE TABLE IF NOT EXISTS owner_invites (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  email TEXT NOT NULL UNIQUE,
+  owner_name TEXT NOT NULL DEFAULT '',
+  owner_number INT UNIQUE CHECK (owner_number BETWEEN 1 AND 10),
+  initial_balance INT CHECK (initial_balance IS NULL OR initial_balance >= 0),
+  invited_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  claimed_user_id UUID UNIQUE REFERENCES users(id) ON DELETE SET NULL,
+  claimed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_invites_email_lower ON owner_invites (LOWER(email));
+
 -- Automatic updated_at timestamp triggers
 CREATE OR REPLACE FUNCTION update_updated_at_column()
 RETURNS TRIGGER AS $$
@@ -201,5 +218,11 @@ CREATE TRIGGER set_updated_at_auctions
 DROP TRIGGER IF EXISTS set_updated_at_event_settings ON event_settings;
 CREATE TRIGGER set_updated_at_event_settings
   BEFORE UPDATE ON event_settings
+  FOR EACH ROW
+  EXECUTE FUNCTION update_updated_at_column();
+
+DROP TRIGGER IF EXISTS set_updated_at_owner_invites ON owner_invites;
+CREATE TRIGGER set_updated_at_owner_invites
+  BEFORE UPDATE ON owner_invites
   FOR EACH ROW
   EXECUTE FUNCTION update_updated_at_column();

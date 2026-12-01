@@ -40,6 +40,18 @@ export function LoginPage() {
           </p>
         </div>
 
+        <div className="mt-4 grid grid-cols-2 gap-1 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface-secondary)] p-1 text-xs font-medium">
+          <span className="rounded-[var(--radius-sm)] bg-[var(--bg-surface)] py-1.5 text-center text-[var(--text-primary)]">
+            Sign in
+          </span>
+          <Link
+            to="/register"
+            className="rounded-[var(--radius-sm)] py-1.5 text-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          >
+            Sign up
+          </Link>
+        </div>
+
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           {error && (
             <div className="rounded-[var(--radius-md)] border border-[var(--status-error)] bg-[var(--status-error-bg)] px-3 py-2 text-xs text-[var(--status-error)]">
@@ -54,7 +66,7 @@ export function LoginPage() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="name@kaizen.local"
+              placeholder="you@example.com"
               className="mt-1 h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-hairline)] px-3 text-sm focus:border-[var(--color-near-black)] focus:outline-none"
             />
           </div>
@@ -76,39 +88,11 @@ export function LoginPage() {
         </form>
 
         <div className="mt-4 border-t border-[var(--border-hairline)] pt-4 text-center text-xs text-[var(--text-muted)]">
-          Participant?{" "}
+          New to KAIZEN?{" "}
           <Link to="/register" className="font-medium text-[var(--text-primary)] underline">
-            Register profile
+            Create Participant or Owner account
           </Link>
         </div>
-
-        {import.meta.env.DEV && (
-          <div className="mt-4 border-t border-[var(--border-hairline)] pt-4">
-            <div className="text-[11px] font-medium text-[var(--text-muted)]">
-              Dev seeded accounts (click to fill)
-            </div>
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              {[
-                { label: "Admin", email: "admin@kaizen.local", pass: "ChangeMeAdmin123!" },
-                { label: "Owner #1", email: "owner1@kaizen.local", pass: "OwnerPass123!" },
-                { label: "Owner #2", email: "owner2@kaizen.local", pass: "OwnerPass123!" },
-                { label: "Player #1", email: "player1@kaizen.local", pass: "PlayerPass123!" },
-              ].map((acc) => (
-                <Button
-                  key={acc.label}
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    setEmail(acc.email);
-                    setPassword(acc.pass);
-                  }}
-                >
-                  {acc.label}
-                </Button>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

@@ -39,6 +39,8 @@ interface AuctionJoinRow {
   p_cf: string;
   p_cc: string;
   p_lc: string;
+  p_hr: string;
+  p_gfg: string;
   p_gh: string;
   p_verified: boolean;
   p_status: string;
@@ -69,6 +71,8 @@ function mapAuction(a: AuctionJoinRow) {
       codeforcesHandle: a.p_cf,
       codechefHandle: a.p_cc,
       leetcodeHandle: a.p_lc,
+      hackerrankHandle: a.p_hr ?? "",
+      gfgHandle: a.p_gfg ?? "",
       githubUsername: a.p_gh,
       profileVerified: a.p_verified,
       auctionStatus: a.p_status,
@@ -84,6 +88,7 @@ const AUCTION_SELECT = `
   SELECT a.*,
          p.participant_id AS p_code, p.display_name AS p_name, p.avatar AS p_avatar,
          p.codeforces_handle AS p_cf, p.codechef_handle AS p_cc, p.leetcode_handle AS p_lc,
+         p.hackerrank_handle AS p_hr, p.gfg_handle AS p_gfg,
          p.github_username AS p_gh, p.profile_verified AS p_verified, p.auction_status AS p_status,
          cb.name AS cb_name, cb.owner_number AS cb_number,
          w.name AS w_name, w.owner_number AS w_number

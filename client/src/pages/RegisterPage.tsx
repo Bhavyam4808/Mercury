@@ -2,11 +2,15 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { CODING_PLATFORMS } from "../lib/platforms";
 import { Button } from "../components/ui/Button";
+
+type SignupRole = "PARTICIPANT" | "OWNER";
 
 export function RegisterPage() {
   const { refreshMe } = useAuth();
   const navigate = useNavigate();
+  const [role, setRole] = useState<SignupRole>("PARTICIPANT");
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -14,6 +18,8 @@ export function RegisterPage() {
     codeforcesHandle: "",
     leetcodeHandle: "",
     codechefHandle: "",
+    hackerrankHandle: "",
+    gfgHandle: "",
     githubUsername: "",
   });
   const [error, setError] = useState("");
@@ -24,12 +30,17 @@ export function RegisterPage() {
     setError("");
     setSubmitting(true);
     try {
+      const payload =
+        role === "OWNER"
+          ? { role, name: form.name, email: form.email, password: form.password }
+          : { role, ...form };
+
       await api("/api/auth/register", {
         method: "POST",
-        body: JSON.stringify(form),
+        body: JSON.stringify(payload),
       });
       await refreshMe();
-      navigate("/profile");
+      navigate(role === "OWNER" ? "/dashboard" : "/profile");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Registration failed");
     } finally {
@@ -39,48 +50,136 @@ export function RegisterPage() {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-[var(--bg-page)] px-4 py-8">
-      <div className="w-full max-w-md rounded-[var(--radius-lg)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6">
+      <div className="w-full max-w-lg rounded-[var(--radius-lg)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6">
         <div className="border-b border-[var(--border-hairline)] pb-4">
-          <div className="text-lg font-semibold tracking-tight text-[var(--color-black)]">
-            Participant Registration
-          </div>
+          <div className="text-lg font-semibold tracking-tight text-[var(--color-black)]">KAIZEN</div>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-            Create your KAIZEN competitive profile
+            Create an account for the Competitive Intelligence &amp; Auction Arena
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-5 space-y-3">
+        <div className="mt-4 grid grid-cols-2 gap-1 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface-secondary)] p-1 text-xs font-medium">
+          <Link
+            to="/login"
+            className="rounded-[var(--radius-sm)] py-1.5 text-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+          >
+            Sign in
+          </Link>
+          <span className="rounded-[var(--radius-sm)] bg-[var(--bg-surface)] py-1.5 text-center text-[var(--text-primary)]">
+            Sign up
+          </span>
+        </div>
+
+        <div className="mt-4">
+          <div className="text-xs font-medium text-[var(--text-secondary)]">Account type</div>
+          <div className="mt-1.5 grid grid-cols-2 gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant={role === "PARTICIPANT" ? "primary" : "secondary"}
+              onClick={() => {
+                setRole("PARTICIPANT");
+                setError("");
+              }}
+            >
+              Participant
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant={role === "OWNER" ? "primary" : "secondary"}
+              onClick={() => {
+                setRole("OWNER");
+                setError("");
+              }}
+            >
+              Team Owner
+            </Button>
+          </div>
+          {role === "OWNER" && (
+            <p className="mt-2 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface-secondary)] px-3 py-2 text-xs text-[var(--text-muted)]">
+              Owner signup requires your email to be pre-registered by an Admin. Your wallet and team slot are activated automatically.
+            </p>
+          )}
+        </div>
+
+        <form onSubmit={handleSubmit} className="mt-4 space-y-3">
           {error && (
             <div className="rounded-[var(--radius-md)] border border-[var(--status-error)] bg-[var(--status-error-bg)] px-3 py-2 text-xs text-[var(--status-error)]">
               {error}
             </div>
           )}
 
-          {[
-            { key: "name", label: "Full name", type: "text", required: true },
-            { key: "email", label: "Email", type: "email", required: true },
-            { key: "password", label: "Password (min 8 chars)", type: "password", required: true },
-            { key: "codeforcesHandle", label: "Codeforces handle", type: "text", required: false },
-            { key: "leetcodeHandle", label: "LeetCode username", type: "text", required: false },
-            { key: "codechefHandle", label: "CodeChef handle", type: "text", required: false },
-            { key: "githubUsername", label: "GitHub username", type: "text", required: false },
-          ].map((f) => (
-            <div key={f.key}>
-              <label className="block text-xs font-medium text-[var(--text-secondary)]">
-                {f.label}
-              </label>
-              <input
-                type={f.type}
-                required={f.required}
-                value={form[f.key as keyof typeof form]}
-                onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
-                className="mt-1 h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-hairline)] px-3 text-sm focus:border-[var(--color-near-black)] focus:outline-none"
-              />
+          <div>
+            <label className="block text-xs font-medium text-[var(--text-secondary)]">
+              {role === "OWNER" ? "Owner / Team name" : "Full name"}
+            </label>
+            <input
+              type="text"
+              required
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+              placeholder={role === "OWNER" ? "e.g. Apex Syndicate" : "Your full name"}
+              className="mt-1 h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-hairline)] px-3 text-sm focus:border-[var(--color-near-black)] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--text-secondary)]">Email</label>
+            <input
+              type="email"
+              required
+              value={form.email}
+              onChange={(e) => setForm({ ...form, email: e.target.value })}
+              placeholder="you@example.com"
+              className="mt-1 h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-hairline)] px-3 text-sm focus:border-[var(--color-near-black)] focus:outline-none"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-[var(--text-secondary)]">
+              Password (min 8 chars)
+            </label>
+            <input
+              type="password"
+              required
+              minLength={8}
+              value={form.password}
+              onChange={(e) => setForm({ ...form, password: e.target.value })}
+              className="mt-1 h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-hairline)] px-3 text-sm focus:border-[var(--color-near-black)] focus:outline-none"
+            />
+          </div>
+
+          {role === "PARTICIPANT" && (
+            <div className="space-y-3 border-t border-[var(--border-hairline)] pt-3">
+              <div className="text-xs font-medium text-[var(--text-primary)]">
+                Coding profile links / handles
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {CODING_PLATFORMS.map((p) => (
+                  <div key={p.key}>
+                    <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                      {p.shortLabel}
+                    </label>
+                    <input
+                      type="text"
+                      value={form[p.key]}
+                      onChange={(e) => setForm({ ...form, [p.key]: e.target.value })}
+                      placeholder={p.placeholder}
+                      className="mt-1 h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-hairline)] px-3 font-mono text-xs focus:border-[var(--color-near-black)] focus:outline-none"
+                    />
+                  </div>
+                ))}
+              </div>
             </div>
-          ))}
+          )}
 
           <Button type="submit" className="mt-2 w-full" disabled={submitting}>
-            {submitting ? "Creating profile..." : "Create participant account"}
+            {submitting
+              ? "Creating account..."
+              : role === "OWNER"
+              ? "Complete Owner sign up"
+              : "Create Participant account"}
           </Button>
         </form>
 
