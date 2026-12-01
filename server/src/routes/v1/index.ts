@@ -3,6 +3,7 @@ import { env } from "../../config/env.js";
 import { query } from "../../config/db.js";
 import { sendSuccess } from "../../utils/response.js";
 import { AppError, ERROR_CODES } from "../../utils/errors.js";
+import { isShuttingDown } from "../../utils/lifecycle.js";
 import { buildOpenApiSpec } from "../../docs/openapi.js";
 import v1AuthRoutes from "./auth.js";
 import v1UserRoutes from "./users.js";
@@ -33,6 +34,10 @@ router.get("/health", (_req, res) => {
 });
 
 router.get("/ready", async (_req, res, next) => {
+  if (isShuttingDown()) {
+    next(new AppError("Service is shutting down", 503, ERROR_CODES.NOT_READY));
+    return;
+  }
   try {
     await query("SELECT 1");
     sendSuccess(res, {

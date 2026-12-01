@@ -5,6 +5,11 @@ import { z } from "zod";
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 dotenv.config({ path: path.resolve(process.cwd(), "../.env") });
 
+const PLACEHOLDER_JWT_SECRETS = new Set([
+  "change-me-to-a-long-random-secret-at-least-32-chars",
+  "dev-only-kaizen-secret-change-in-prod-32chars",
+]);
+
 const booleanFlag = z
   .string()
   .optional()
@@ -27,11 +32,17 @@ const envSchema = z.object({
   SUPABASE_ANON_KEY: z.string().default(""),
   SUPABASE_SERVICE_ROLE_KEY: z.string().default(""),
   SUPABASE_JWT_SECRET: z.string().default(""),
+  DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+  DB_IDLE_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300_000).default(30_000),
+  DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(500).max(60_000).default(5_000),
+  DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(0).max(120_000).default(10_000),
+  DB_SSL_REJECT_UNAUTHORIZED: booleanFlag,
 
   // Optional Redis
   REDIS_URL: z.string().default(""),
 
   // Cloudinary
+  CLOUDINARY_REQUIRED: booleanFlag,
   CLOUDINARY_CLOUD_NAME: z.string().default(""),
   CLOUDINARY_API_KEY: z.string().default(""),
   CLOUDINARY_API_SECRET: z.string().default(""),
@@ -46,7 +57,8 @@ const envSchema = z.object({
   FRONTEND_URL: z.string().default("http://localhost:5173"),
   BACKEND_URL: z.string().default("http://localhost:4000"),
 
-  // Auction Defaults
+  // Workers & Auction Defaults
+  ENABLE_BACKGROUND_WORKERS: booleanTrueDefault,
   AUCTION_DEFAULT_DURATION_SECONDS: z.coerce.number().int().min(3).max(300).default(10),
   AUCTION_MIN_BID_INCREMENT_KP: z.coerce.number().int().min(1).default(1),
 
@@ -81,8 +93,31 @@ export function parseEnv(source: Record<string, string | undefined> = process.en
     if (!data.JWT_SECRET || data.JWT_SECRET.length < 32) {
       throw new Error("JWT_SECRET must be set and at least 32 characters in production");
     }
+    if (PLACEHOLDER_JWT_SECRETS.has(data.JWT_SECRET)) {
+      throw new Error("JWT_SECRET must not use the example placeholder value in production");
+    }
     if (!databaseUrl) {
       throw new Error("DATABASE_URL or SUPABASE_DB_URL must be set in production");
+    }
+    const hasExplicitOrigin = Boolean(source.CORS_ORIGIN?.trim() || source.FRONTEND_URL?.trim());
+    if (!hasExplicitOrigin) {
+      throw new Error("CORS_ORIGIN or FRONTEND_URL must be explicitly set in production");
+    }
+    if (data.COOKIE_SAME_SITE === "none" && !data.COOKIE_SECURE) {
+      throw new Error("COOKIE_SECURE must be true when COOKIE_SAME_SITE is 'none' in production");
+    }
+
+    const cloudinaryVals = [
+      data.CLOUDINARY_CLOUD_NAME.trim(),
+      data.CLOUDINARY_API_KEY.trim(),
+      data.CLOUDINARY_API_SECRET.trim(),
+    ];
+    const someCloudinarySet = cloudinaryVals.some(Boolean);
+    const allCloudinarySet = cloudinaryVals.every(Boolean);
+    if ((data.CLOUDINARY_REQUIRED || someCloudinarySet) && !allCloudinarySet) {
+      throw new Error(
+        "CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET must all be set when Cloudinary is enabled"
+      );
     }
   }
 
@@ -100,7 +135,13 @@ export function parseEnv(source: Record<string, string | undefined> = process.en
     supabaseAnonKey: data.SUPABASE_ANON_KEY,
     supabaseServiceRoleKey: data.SUPABASE_SERVICE_ROLE_KEY,
     supabaseJwtSecret: data.SUPABASE_JWT_SECRET,
+    dbPoolMax: data.DB_POOL_MAX,
+    dbIdleTimeoutMs: data.DB_IDLE_TIMEOUT_MS,
+    dbConnectionTimeoutMs: data.DB_CONNECTION_TIMEOUT_MS,
+    dbStatementTimeoutMs: data.DB_STATEMENT_TIMEOUT_MS,
+    dbSslRejectUnauthorized: data.DB_SSL_REJECT_UNAUTHORIZED,
     redisUrl: data.REDIS_URL,
+    cloudinaryRequired: data.CLOUDINARY_REQUIRED,
     cloudinaryCloudName: data.CLOUDINARY_CLOUD_NAME,
     cloudinaryApiKey: data.CLOUDINARY_API_KEY,
     cloudinaryApiSecret: data.CLOUDINARY_API_SECRET,
@@ -112,6 +153,7 @@ export function parseEnv(source: Record<string, string | undefined> = process.en
     corsOrigin: data.CORS_ORIGIN,
     frontendUrl: data.FRONTEND_URL,
     backendUrl: data.BACKEND_URL,
+    enableBackgroundWorkers: data.ENABLE_BACKGROUND_WORKERS,
     auctionDefaultDurationSeconds: data.AUCTION_DEFAULT_DURATION_SECONDS,
     auctionMinBidIncrementKp: data.AUCTION_MIN_BID_INCREMENT_KP,
     platformSyncEnabled: data.PLATFORM_SYNC_ENABLED,

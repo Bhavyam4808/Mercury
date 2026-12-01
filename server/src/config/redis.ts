@@ -35,7 +35,8 @@ export async function attachRedisAdapterIfConfigured(io: SocketIOServer): Promis
     io.adapter(adapterMod.createAdapter(pubClient, subClient));
     logger.info("Socket.IO Redis adapter attached");
   } catch (err) {
-    logger.warn("Redis adapter not attached; falling back to single-instance Socket.IO", {
+    const logFn = env.nodeEnv === "production" ? logger.error.bind(logger) : logger.warn.bind(logger);
+    logFn("Redis adapter not attached; falling back to single-instance Socket.IO", {
       message: err instanceof Error ? err.message : String(err),
     });
   }

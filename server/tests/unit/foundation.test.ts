@@ -10,6 +10,7 @@ import { parsePagination } from "../../src/utils/pagination.js";
 import { redactObject } from "../../src/utils/logger.js";
 import { isValidIdempotencyKey } from "../../src/utils/idempotency.js";
 import { addSeconds, getRemainingSeconds } from "../../src/utils/time.js";
+import { setShuttingDown } from "../../src/utils/lifecycle.js";
 
 describe("Task 1: Server Foundation", () => {
   describe("Environment validation (parseEnv)", () => {
@@ -40,10 +41,51 @@ describe("Task 1: Server Foundation", () => {
         NODE_ENV: "production",
         JWT_SECRET: "x".repeat(32),
         SUPABASE_DB_URL: "postgres://supabase.example.com/db",
+        CORS_ORIGIN: "https://kaizen.vercel.app",
         CODEFORCES_API_BASE_URL: "https://codeforces.com/api",
       });
       expect(cfg.databaseUrl).toBe("postgres://supabase.example.com/db");
       expect(cfg.codeforcesApiBase).toBe("https://codeforces.com/api");
+    });
+
+    it("rejects placeholder JWT_SECRET, missing CORS_ORIGIN, insecure SameSite=None, and partial Cloudinary in production", () => {
+      expect(() =>
+        parseEnv({
+          NODE_ENV: "production",
+          JWT_SECRET: "change-me-to-a-long-random-secret-at-least-32-chars",
+          DATABASE_URL: "postgres://db",
+          CORS_ORIGIN: "https://kaizen.vercel.app",
+        })
+      ).toThrow(/placeholder/);
+
+      expect(() =>
+        parseEnv({
+          NODE_ENV: "production",
+          JWT_SECRET: "x".repeat(32),
+          DATABASE_URL: "postgres://db",
+        })
+      ).toThrow(/CORS_ORIGIN/);
+
+      expect(() =>
+        parseEnv({
+          NODE_ENV: "production",
+          JWT_SECRET: "x".repeat(32),
+          DATABASE_URL: "postgres://db",
+          CORS_ORIGIN: "https://kaizen.vercel.app",
+          COOKIE_SAME_SITE: "none",
+          COOKIE_SECURE: "false",
+        })
+      ).toThrow(/COOKIE_SECURE/);
+
+      expect(() =>
+        parseEnv({
+          NODE_ENV: "production",
+          JWT_SECRET: "x".repeat(32),
+          DATABASE_URL: "postgres://db",
+          CORS_ORIGIN: "https://kaizen.vercel.app",
+          CLOUDINARY_CLOUD_NAME: "demo",
+        })
+      ).toThrow(/CLOUDINARY/);
     });
 
     it("rejects invalid PORT values", () => {
@@ -136,6 +178,16 @@ describe("Task 1: Server Foundation", () => {
       expect(v1Ready.body.success).toBe(true);
       expect(v1Ready.body.data.status).toBe("ready");
       expect(JSON.stringify(v1Ready.body)).not.toContain("DATABASE_URL");
+
+      setShuttingDown(true);
+      try {
+        const shuttingReady = await request(app).get("/api/v1/ready");
+        expect(shuttingReady.status).toBe(503);
+        const legacyReady = await request(app).get("/api/ready");
+        expect(legacyReady.status).toBe(503);
+      } finally {
+        setShuttingDown(false);
+      }
     });
   });
 

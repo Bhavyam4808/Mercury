@@ -2,17 +2,20 @@ services:
   - type: web
     name: kaizen-server
     runtime: node
-    rootDir: server
     plan: starter
-    buildCommand: npm install && npm run build
-    startCommand: npm start
+    # Match this region to your Supabase project region for lowest DB latency
+    region: singapore
+    # Build from repo root so npm ci uses the root package-lock.json and includes devDependencies (tsc/@types)
+    # even when NODE_ENV=production is present in the environment.
+    buildCommand: npm ci --include=dev --workspace=server --include-workspace-root=false && npm --workspace=server run build
+    startCommand: npm --workspace=server run start
     healthCheckPath: /api/v1/health
-    autoDeploy: true
+    autoDeployTrigger: checksPass
     envVars:
       - key: NODE_ENV
         value: production
-      - key: PORT
-        value: "10000"
+      - key: NODE_VERSION
+        value: "22"
       - key: DATABASE_URL
         sync: false
       - key: SUPABASE_URL
@@ -35,13 +38,36 @@ services:
         sync: false
       - key: REDIS_URL
         sync: false
+      - key: ENABLE_BACKGROUND_WORKERS
+        value: "true"
       - key: PLATFORM_SYNC_ENABLED
         value: "true"
       - key: ENABLE_OPENAPI
         value: "false"
+      - key: AUCTION_DEFAULT_DURATION_SECONDS
+        value: "10"
+      - key: AUCTION_MIN_BID_INCREMENT_KP
+        value: "1"
+      - key: DB_POOL_MAX
+        value: "10"
+      - key: DB_IDLE_TIMEOUT_MS
+        value: "30000"
+      - key: DB_CONNECTION_TIMEOUT_MS
+        value: "5000"
+      - key: DB_STATEMENT_TIMEOUT_MS
+        value: "10000"
       - key: CLOUDINARY_CLOUD_NAME
         sync: false
       - key: CLOUDINARY_API_KEY
         sync: false
       - key: CLOUDINARY_API_SECRET
         sync: false
+
+  # Optional Key Value (Redis) — uncomment ONLY if scaling to multiple web instances.
+  # Also install `redis` and `@socket.io/redis-adapter` in server/package.json and enable
+  # sticky sessions (or WebSocket-only transport) on the Render web service.
+  # - type: keyvalue
+  #   name: kaizen-redis
+  #   region: singapore
+  #   plan: starter
+  #   maxmemoryPolicy: noeviction

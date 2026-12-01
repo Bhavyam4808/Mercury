@@ -19,12 +19,29 @@ let pool: Pool | null = null;
 let pglite: PGlite | null = null;
 let txQueue: Promise<unknown> = Promise.resolve();
 
+function resolveSslConfig(): { rejectUnauthorized: boolean } | undefined {
+  const url = env.databaseUrl;
+  if (!url || url.includes("sslmode=disable")) return undefined;
+  if (url.includes("supabase") || url.includes("sslmode=require") || env.nodeEnv === "production") {
+    return { rejectUnauthorized: env.dbSslRejectUnauthorized };
+  }
+  return undefined;
+}
+
 export async function connectDB(): Promise<void> {
+  if (env.nodeEnv === "production" && !env.databaseUrl) {
+    throw new Error("Refusing to fall back to local PGlite in production: DATABASE_URL is required");
+  }
+
   if (env.databaseUrl && env.nodeEnv !== "test") {
     if (!pool) {
       pool = new Pool({
         connectionString: env.databaseUrl,
-        ssl: env.databaseUrl.includes("supabase") ? { rejectUnauthorized: false } : undefined,
+        max: env.dbPoolMax,
+        idleTimeoutMillis: env.dbIdleTimeoutMs,
+        connectionTimeoutMillis: env.dbConnectionTimeoutMs,
+        statement_timeout: env.dbStatementTimeoutMs > 0 ? env.dbStatementTimeoutMs : undefined,
+        ssl: resolveSslConfig(),
       });
       pool.on("error", (err) => {
         logger.error("Unexpected PostgreSQL pool error", { message: err.message });
@@ -32,6 +49,10 @@ export async function connectDB(): Promise<void> {
     }
     await pool.query("SELECT 1");
     return;
+  }
+
+  if (env.nodeEnv === "production") {
+    throw new Error("PGlite is forbidden in production");
   }
 
   if (!pglite) {
@@ -72,7 +93,12 @@ export async function query<T extends QueryResultRow = Record<string, unknown>>(
     const res = await pool.query<T>(sql, params);
     return { rows: res.rows, rowCount: res.rowCount };
   }
-  if (!pglite) await connectDB();
+  if (!pglite) {
+    if (env.nodeEnv === "production") {
+      throw new Error("PostgreSQL pool is not initialized in production");
+    }
+    await connectDB();
+  }
   const res = await pglite!.query<T>(sql, params);
   return { rows: res.rows, rowCount: res.affectedRows ?? res.rows.length };
 }
@@ -103,6 +129,9 @@ export async function withTransaction<T>(fn: (client: DbClient) => Promise<T>): 
   }
 
   // PGlite serializes concurrent transactions cleanly via a promise queue
+  if (!pglite && env.nodeEnv === "production") {
+    throw new Error("PostgreSQL pool is not initialized in production");
+  }
   const run = txQueue.then(async () => {
     if (!pglite) await connectDB();
     return pglite!.transaction(async (tx) => {
