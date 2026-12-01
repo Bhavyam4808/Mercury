@@ -4,6 +4,7 @@ import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import { env } from "./config/env.js";
 import { query } from "./config/db.js";
+import { isShuttingDown } from "./utils/lifecycle.js";
 import { errorHandler } from "./middleware/error.js";
 import { globalApiLimiter, requestIdMiddleware } from "./middleware/rate-limit.js";
 import authRoutes from "./routes/auth.js";
@@ -45,6 +46,10 @@ export function createApp() {
   });
 
   app.get("/api/ready", async (_req, res) => {
+    if (isShuttingDown()) {
+      res.status(503).json({ status: "not_ready", reason: "shutting_down" });
+      return;
+    }
     try {
       await query("SELECT 1");
       res.json({ status: "ready", database: "connected", timestamp: new Date().toISOString() });
