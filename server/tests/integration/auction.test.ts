@@ -3,15 +3,15 @@ import { beforeAll, afterAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import { io as ioClient } from "socket.io-client";
 import bcrypt from "bcryptjs";
-import { connectDB, disconnectDB, query } from "../src/config/db.js";
-import { createApp } from "../src/app.js";
-import { initSocket } from "../src/socket.js";
+import { connectDB, disconnectDB, query } from "../../src/config/db.js";
+import { createApp } from "../../src/app.js";
+import { initSocket } from "../../src/socket.js";
 import {
   closeAuction,
-  processAuctionTicks,
   startAuctionDeadlineTicker,
-} from "../src/services/auctionEngine.js";
-import { createInitialWallet, reconcileWallets } from "../src/services/walletService.js";
+} from "../../src/services/auctionEngine.js";
+import { processExpiredAuctions } from "../../src/workers/auction-expiration.worker.js";
+import { createInitialWallet, reconcileWallets } from "../../src/services/walletService.js";
 
 let app: ReturnType<typeof createApp>;
 let httpServer: http.Server;
@@ -163,10 +163,10 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
       .send({ amount: 500, idempotencyKey: "pre-1" });
     expect(preBid.status).toBe(400);
 
-    // Admin starts auction
+    // Owner starts auction
     const startRes = await request(app)
       .post("/api/admin/auction/start")
-      .set("Cookie", adminCookie)
+      .set("Cookie", owner1Cookie)
       .send({ auctionId });
     expect(startRes.status).toBe(200);
 
@@ -228,8 +228,8 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
     expect(w2Reserved.body.wallet.reservedBalance).toBe(700);
     expect(w2Reserved.body.wallet.availableBalance).toBe(4300);
 
-    // Admin pauses auction; bid must fail while paused
-    await request(app).post("/api/admin/auction/pause").set("Cookie", adminCookie).send({ auctionId });
+    // Owner pauses auction; bid must fail while paused
+    await request(app).post("/api/admin/auction/pause").set("Cookie", owner1Cookie).send({ auctionId });
     const pausedBid = await request(app)
       .post(`/api/auctions/${auctionId}/bid`)
       .set("Cookie", owner1Cookie)
@@ -237,10 +237,10 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
     expect(pausedBid.status).toBe(400);
 
     // Resume and close auction
-    await request(app).post("/api/admin/auction/resume").set("Cookie", adminCookie).send({ auctionId });
+    await request(app).post("/api/admin/auction/resume").set("Cookie", owner1Cookie).send({ auctionId });
     const closeRes = await request(app)
       .post("/api/admin/auction/close")
-      .set("Cookie", adminCookie)
+      .set("Cookie", owner1Cookie)
       .send({ auctionId });
     expect(closeRes.status).toBe(200);
     expect(closeRes.body.auction.status).toBe("COMPLETED");
@@ -262,7 +262,7 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
   });
 
   it("handles concurrent bids and duplicate idempotency keys safely without double reservation", async () => {
-    await request(app).post("/api/admin/auction/start").set("Cookie", adminCookie).send({ auctionId });
+    await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
 
     const [r1, r2] = await Promise.all([
       request(app)
@@ -298,7 +298,7 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
   });
 
   it("resets auction timer to 10s on every valid bid and rejects expired bids", async () => {
-    const startRes = await request(app).post("/api/admin/auction/start").set("Cookie", adminCookie).send({ auctionId });
+    const startRes = await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
     expect(startRes.status).toBe(200);
     expect(startRes.body.auction.duration_seconds).toBe(10);
 
@@ -356,7 +356,7 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
   it("automatically settles expired live auction via deadline ticker", async () => {
     const ticker = startAuctionDeadlineTicker();
     try {
-      await request(app).post("/api/admin/auction/start").set("Cookie", adminCookie).send({ auctionId });
+      await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
       const bidRes = await request(app)
         .post(`/api/auctions/${auctionId}/bid`)
         .set("Cookie", owner1Cookie)
@@ -377,7 +377,7 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
           settled = true;
           expect(res.body.auction.winner.id).toBe(owner1Id);
           expect(res.body.auction.finalPrice).toBe(500);
-          expect(res.body.bids[0].status).toBe("WON");
+          expect(res.body.bids[0].status).toBe("ACCEPTED");
           break;
         }
       }
@@ -389,7 +389,7 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
       expect(w1.body.wallet.totalSpent).toBe(500);
       expect(w1.body.wallet.acquiredCount).toBe(1);
     } finally {
-      clearInterval(ticker);
+      ticker.stop();
     }
   });
 
@@ -397,7 +397,7 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
     await query("UPDATE event_settings SET max_participants_per_owner = 1 WHERE key = 'singleton'");
     await query("UPDATE owner_wallets SET acquired_count = 1 WHERE owner_id = $1", [owner1Id]);
 
-    await request(app).post("/api/admin/auction/start").set("Cookie", adminCookie).send({ auctionId });
+    await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
     const blockedBid = await request(app)
       .post(`/api/auctions/${auctionId}/bid`)
       .set("Cookie", owner1Cookie)
@@ -412,7 +412,7 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
 
     const cancelRes = await request(app)
       .post("/api/admin/auction/cancel")
-      .set("Cookie", adminCookie)
+      .set("Cookie", owner1Cookie)
       .send({ auctionId });
     expect(cancelRes.status).toBe(200);
     expect(cancelRes.body.auction.status).toBe("CANCELLED");
@@ -423,7 +423,7 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
   });
 
   it("broadcasts authenticated realtime Socket.IO events on bid", async () => {
-    await request(app).post("/api/admin/auction/start").set("Cookie", adminCookie).send({ auctionId });
+    await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
 
     const socket = ioClient(baseUrl, {
       extraHeaders: { Cookie: owner1Cookie },
@@ -456,7 +456,7 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
   });
 
   it("handles 20 simultaneous bids without duplicate sequences, negative balances, or reconciliation errors", async () => {
-    await request(app).post("/api/admin/auction/start").set("Cookie", adminCookie).send({ auctionId });
+    await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
 
     const requests = Array.from({ length: 20 }, (_, i) => {
       const cookie = i % 2 === 0 ? owner1Cookie : owner2Cookie;
@@ -477,32 +477,36 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
       Array.from({ length: bidRows.length }, (_, idx) => idx + 1)
     );
 
+    await expect(
+      query("UPDATE bids SET amount = 999999 WHERE auction_id = $1", [auctionId])
+    ).rejects.toThrow();
+
     const recRes = await request(app).get("/api/admin/kp/reconciliation").set("Cookie", adminCookie);
     expect(recRes.status).toBe(200);
-    expect(recRes.body.consistent).toBe(true);
-    expect(recRes.body.discrepancies).toEqual([]);
+    expect(recRes.body.ok).toBe(true);
+    expect(recRes.body.mismatchCount).toBe(0);
   });
 
-  it("marks unsold auctions with final_price 0, handles idempotent close workers, and enforces immutability", async () => {
+  it("marks unsold auctions, handles idempotent close workers, and enforces immutability", async () => {
     const readyRes = await request(app).get("/api/ready");
     expect(readyRes.status).toBe(200);
     expect(readyRes.body.database).toBe("connected");
 
-    // Unsold path with immediate deadline recovery via processAuctionTicks
-    await request(app).post("/api/admin/auction/start").set("Cookie", adminCookie).send({ auctionId });
+    // Unsold path with immediate deadline recovery via processExpiredAuctions
+    await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
     await query("UPDATE auctions SET ends_at = $1 WHERE id = $2", [
       new Date(Date.now() - 500).toISOString(),
       auctionId,
     ]);
-    await Promise.all([processAuctionTicks(), closeAuction(auctionId, null)]);
+    await Promise.all([processExpiredAuctions({ autoAdvanceNext: false }), closeAuction(auctionId, null)]);
 
-    const unsoldRes = await request(app).get(`/api/auctions/${auctionId}`).set("Cookie", adminCookie);
+    const unsoldRes = await request(app).get(`/api/auctions/${auctionId}`).set("Cookie", owner1Cookie);
     expect(unsoldRes.body.auction.status).toBe("COMPLETED");
-    expect(unsoldRes.body.auction.finalPrice).toBe(0);
+    expect(unsoldRes.body.auction.finalPrice).toBeNull();
     expect(unsoldRes.body.auction.participant.auctionStatus).toBe("UNSOLD");
 
     const recAfterUnsold = await reconcileWallets();
-    expect(recAfterUnsold.consistent).toBe(true);
+    expect(recAfterUnsold.ok).toBe(true);
 
     // Idempotent KP adjustment & discrepancy detection
     const adj1 = await request(app)
@@ -519,24 +523,23 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
     expect(adj2.status).toBe(200);
     expect(adj2.body.wallet.balance).toBe(5500);
 
-    // Immutability triggers block updates on wallet_transactions and audit_logs
+    // Immutability triggers block updates on wallet_transactions, audit_logs, and core bids fields
     await expect(
       query("UPDATE wallet_transactions SET amount = 999999 WHERE owner_id = $1", [owner1Id])
     ).rejects.toThrow();
     await expect(query("UPDATE audit_logs SET action = 'TAMPERED'")).rejects.toThrow();
 
-    // Activity persisted in auction_activity
-    const { rows: acts } = await query<{ activity_type: string }>(
-      "SELECT activity_type FROM auction_activity WHERE auction_id = $1",
+    // Activity persisted in audit_logs under AuctionActivity
+    const { rows: acts } = await query<{ action: string }>(
+      "SELECT action FROM audit_logs WHERE entity_type = 'AuctionActivity' AND entity_id = $1",
       [auctionId]
     );
-    expect(acts.map((a) => a.activity_type)).toContain("PLAYER_PRESENTED");
-    expect(acts.map((a) => a.activity_type)).toContain("PLAYER_UNSOLD");
+    expect(acts.map((a) => a.action)).toContain("PLAYER_UNSOLD");
 
     // Reconciliation catches direct wallet tampering
     await query("UPDATE owner_wallets SET balance = balance + 123 WHERE owner_id = $1", [owner1Id]);
     const recTampered = await reconcileWallets();
-    expect(recTampered.consistent).toBe(false);
-    expect(recTampered.discrepancies).toHaveLength(1);
+    expect(recTampered.ok).toBe(false);
+    expect(recTampered.mismatchCount).toBe(1);
   });
 });

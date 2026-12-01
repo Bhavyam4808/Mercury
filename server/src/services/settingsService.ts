@@ -1,4 +1,5 @@
 import { query } from "../config/db.js";
+import { writeAuditLog } from "../repositories/auditRepository.js";
 
 export type EventPhase =
   | "REGISTRATION"
@@ -6,6 +7,8 @@ export type EventPhase =
   | "AUCTION_PREPARATION"
   | "LIVE_AUCTION"
   | "COMPLETED";
+
+export type EndAuctionPolicy = "SETTLE_ACTIVE_BID" | "REFUND_AND_CANCEL";
 
 export interface EventSettingsDTO {
   eventName: string;
@@ -19,7 +22,15 @@ export interface EventSettingsDTO {
   allowSimultaneousAuctions: boolean;
   revealOwnerToParticipant: boolean;
   revealAuctionStatusToParticipant: boolean;
+  antiSnipingSettings: {
+    enabled: boolean;
+    windowSeconds: number;
+    extensionSeconds: number;
+  };
   leaderboardSortBy: "REMAINING_KP" | "ACQUIRED_COUNT" | "TOTAL_SPENT";
+  allowCustomBidAmounts: boolean;
+  maxBidKp: number | null;
+  endAuctionPolicy: EndAuctionPolicy;
 }
 
 interface EventSettingsRow {
@@ -34,10 +45,23 @@ interface EventSettingsRow {
   allow_simultaneous_auctions: boolean;
   reveal_owner_to_participant: boolean;
   reveal_auction_status_to_participant: boolean;
+  anti_sniping_settings: {
+    enabled: boolean;
+    windowSeconds: number;
+    extensionSeconds: number;
+    allowCustomBidAmounts?: boolean;
+    maxBidKp?: number | null;
+    endAuctionPolicy?: EndAuctionPolicy;
+  };
   leaderboard_sort_by: "REMAINING_KP" | "ACQUIRED_COUNT" | "TOTAL_SPENT";
 }
 
 function mapSettings(row: EventSettingsRow): EventSettingsDTO {
+  const anti = row.anti_sniping_settings ?? {
+    enabled: true,
+    windowSeconds: 10,
+    extensionSeconds: 15,
+  };
   return {
     eventName: row.event_name,
     eventStatus: row.event_status,
@@ -50,7 +74,15 @@ function mapSettings(row: EventSettingsRow): EventSettingsDTO {
     allowSimultaneousAuctions: row.allow_simultaneous_auctions,
     revealOwnerToParticipant: row.reveal_owner_to_participant,
     revealAuctionStatusToParticipant: row.reveal_auction_status_to_participant,
+    antiSnipingSettings: {
+      enabled: anti.enabled,
+      windowSeconds: anti.windowSeconds,
+      extensionSeconds: anti.extensionSeconds,
+    },
     leaderboardSortBy: row.leaderboard_sort_by,
+    allowCustomBidAmounts: anti.allowCustomBidAmounts ?? true,
+    maxBidKp: anti.maxBidKp ?? null,
+    endAuctionPolicy: anti.endAuctionPolicy ?? "SETTLE_ACTIVE_BID",
   };
 }
 
@@ -66,6 +98,38 @@ export async function getEventSettings(): Promise<EventSettingsDTO> {
   return mapSettings(inserted.rows[0]);
 }
 
+export async function updateV1AuctionSettings(input: {
+  minimumIncrement?: number;
+  auctionDurationSeconds?: number;
+  allowCustomBidAmounts?: boolean;
+  maxBidKp?: number | null;
+  endAuctionPolicy?: EndAuctionPolicy;
+}): Promise<EventSettingsDTO> {
+  const current = await getEventSettings();
+  const nextAnti = {
+    ...current.antiSnipingSettings,
+    allowCustomBidAmounts: input.allowCustomBidAmounts ?? current.allowCustomBidAmounts,
+    maxBidKp: input.maxBidKp !== undefined ? input.maxBidKp : current.maxBidKp,
+    endAuctionPolicy: input.endAuctionPolicy ?? current.endAuctionPolicy,
+  };
+
+  const { rows } = await query<EventSettingsRow>(
+    `UPDATE event_settings
+     SET minimum_increment = COALESCE($1, minimum_increment),
+         auction_duration_seconds = COALESCE($2, auction_duration_seconds),
+         anti_sniping_settings = $3::jsonb,
+         updated_at = NOW()
+     WHERE key = 'singleton'
+     RETURNING *`,
+    [
+      input.minimumIncrement ?? null,
+      input.auctionDurationSeconds ?? null,
+      JSON.stringify(nextAnti),
+    ]
+  );
+  return mapSettings(rows[0]);
+}
+
 export async function recordAudit(
   action: string,
   actorId: string | null,
@@ -73,9 +137,11 @@ export async function recordAudit(
   entityId: string,
   details: Record<string, unknown> = {}
 ): Promise<void> {
-  await query(
-    `INSERT INTO audit_logs (action, actor_id, entity_type, entity_id, details)
-     VALUES ($1, $2, $3, $4, $5::jsonb)`,
-    [action, actorId, entityType, entityId, JSON.stringify(details)]
-  );
+  await writeAuditLog({
+    action,
+    actorId,
+    entityType,
+    entityId,
+    details,
+  });
 }

@@ -3,9 +3,14 @@ import multer from "multer";
 import { z } from "zod";
 import { query } from "../config/db.js";
 import { getEventSettings } from "../services/settingsService.js";
-import { requireAuth, requireRole, type AuthenticatedRequest } from "../middleware/auth.js";
+import {
+  requireAdmin,
+  requireAuth,
+  requireSelfOrAdmin,
+  type AuthenticatedRequest,
+} from "../middleware/auth.js";
 import { validateBody } from "../middleware/validate.js";
-import { AppError } from "../middleware/error.js";
+import { AppError, ERROR_CODES } from "../middleware/error.js";
 import { syncAllPlatformsForParticipant } from "../services/platformSync.js";
 import { uploadAvatarBuffer } from "../services/cloudinary.js";
 
@@ -274,12 +279,9 @@ router.put(
         [req.params.id]
       );
       const profile = rows[0];
-      if (!profile) throw new AppError("Participant not found", 404);
+      if (!profile) throw new AppError("Participant not found", 404, ERROR_CODES.PLAYER_NOT_FOUND);
 
-      const isSelf = profile.user_id === req.user!.id;
-      if (req.user!.role !== "ADMIN" && !isSelf) {
-        throw new AppError("Forbidden: cannot edit another participant profile", 403);
-      }
+      requireSelfOrAdmin(profile.user_id, req.user!);
 
       const body = req.body as z.infer<typeof updateProfileSchema>;
       const verified = req.user!.role === "ADMIN" ? profile.profile_verified : false;
@@ -326,12 +328,9 @@ router.post(
         [req.params.id]
       );
       const profile = rows[0];
-      if (!profile) throw new AppError("Participant not found", 404);
+      if (!profile) throw new AppError("Participant not found", 404, ERROR_CODES.PLAYER_NOT_FOUND);
 
-      const isSelf = profile.user_id === req.user!.id;
-      if (req.user!.role !== "ADMIN" && !isSelf) {
-        throw new AppError("Forbidden", 403);
-      }
+      requireSelfOrAdmin(profile.user_id, req.user!);
       if (!req.file) throw new AppError("No avatar image provided", 400);
 
       const uploaded = await uploadAvatarBuffer(req.file.buffer, profile.participant_id);
@@ -354,12 +353,9 @@ router.post("/:id/sync", requireAuth, async (req: AuthenticatedRequest, res, nex
       [req.params.id]
     );
     const profile = rows[0];
-    if (!profile) throw new AppError("Participant not found", 404);
+    if (!profile) throw new AppError("Participant not found", 404, ERROR_CODES.PLAYER_NOT_FOUND);
 
-    const isSelf = profile.user_id === req.user!.id;
-    if (req.user!.role !== "ADMIN" && !isSelf) {
-      throw new AppError("Forbidden: only admin or participant can trigger sync", 403);
-    }
+    requireSelfOrAdmin(profile.user_id, req.user!);
 
     const stats = await syncAllPlatformsForParticipant(profile.id);
     res.json({ stats });
@@ -368,7 +364,7 @@ router.post("/:id/sync", requireAuth, async (req: AuthenticatedRequest, res, nex
   }
 });
 
-router.delete("/:id", requireAuth, requireRole("ADMIN"), async (req, res, next) => {
+router.delete("/:id", requireAuth, requireAdmin, async (req, res, next) => {
   try {
     const { rows } = await query<ProfileRow>(
       "UPDATE participant_profiles SET auction_status = 'WITHDRAWN', updated_at = NOW() WHERE id = $1 RETURNING *",

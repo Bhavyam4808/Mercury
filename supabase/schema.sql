@@ -171,11 +171,10 @@ CREATE TABLE IF NOT EXISTS event_settings (
   allow_simultaneous_auctions BOOLEAN NOT NULL DEFAULT FALSE,
   reveal_owner_to_participant BOOLEAN NOT NULL DEFAULT TRUE,
   reveal_auction_status_to_participant BOOLEAN NOT NULL DEFAULT TRUE,
+  anti_sniping_settings JSONB NOT NULL DEFAULT '{"enabled": true, "windowSeconds": 10, "extensionSeconds": 15}'::jsonb,
   leaderboard_sort_by TEXT NOT NULL DEFAULT 'REMAINING_KP' CHECK (leaderboard_sort_by IN ('REMAINING_KP', 'ACQUIRED_COUNT', 'TOTAL_SPENT')),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-
-ALTER TABLE event_settings DROP COLUMN IF EXISTS anti_sniping_settings;
 
 CREATE TABLE IF NOT EXISTS audit_logs (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),

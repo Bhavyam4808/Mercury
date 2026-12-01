@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Pool, type QueryResultRow } from "pg";
 import { PGlite } from "@electric-sql/pglite";
 import { env } from "./env.js";
+import { logger } from "../utils/logger.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -24,6 +25,9 @@ export async function connectDB(): Promise<void> {
       pool = new Pool({
         connectionString: env.databaseUrl,
         ssl: env.databaseUrl.includes("supabase") ? { rejectUnauthorized: false } : undefined,
+      });
+      pool.on("error", (err) => {
+        logger.error("Unexpected PostgreSQL pool error", { message: err.message });
       });
     }
     await pool.query("SELECT 1");

@@ -15,10 +15,9 @@ ALTER TABLE platform_stats DROP CONSTRAINT IF EXISTS platform_stats_platform_che
 ALTER TABLE platform_stats ADD CONSTRAINT platform_stats_platform_check
   CHECK (platform IN ('CODEFORCES', 'CODECHEF', 'LEETCODE', 'GITHUB', 'HACKERRANK', 'OTHER'));
 
--- 3. Ten-second countdown defaults & removal of anti-sniping extension config
+-- 3. Ten-second countdown defaults (keep anti_sniping_settings JSONB for v1/legacy settings compatibility)
 ALTER TABLE auctions ALTER COLUMN duration_seconds SET DEFAULT 10;
 ALTER TABLE event_settings ALTER COLUMN auction_duration_seconds SET DEFAULT 10;
-ALTER TABLE event_settings DROP COLUMN IF EXISTS anti_sniping_settings;
 
 -- 4. Sequential bid numbering per auction
 ALTER TABLE bids ADD COLUMN IF NOT EXISTS bid_sequence INT NOT NULL DEFAULT 1;

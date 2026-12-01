@@ -87,6 +87,7 @@ async function seed() {
   }
 
   if (force) {
+    await query("DELETE FROM auction_activity");
     await query("DELETE FROM audit_logs");
     await query("DELETE FROM wallet_transactions");
     await query("DELETE FROM bids");
