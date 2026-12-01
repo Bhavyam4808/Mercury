@@ -144,6 +144,21 @@ describe("Task 2: Authentication & Centralized RBAC", () => {
     expect(expiredRes.status).toBe(401);
   });
 
+  it("does not allow public administrator registration", async () => {
+    const response = await request(app)
+      .post("/api/auth/register")
+      .send({
+        role: "ADMIN",
+        name: "Unapproved Admin",
+        email: "unapproved-admin@rbac.local",
+        password: "Pass1234!",
+      });
+
+    expect(response.status).toBe(400);
+    const created = await query("SELECT id FROM users WHERE email = $1", ["unapproved-admin@rbac.local"]);
+    expect(created.rows).toHaveLength(0);
+  });
+
   it("supports /api/v1/auth/session (password & bearer), /me, and /logout", async () => {
     const meRes = await request(app)
       .get("/api/v1/auth/me")

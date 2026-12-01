@@ -8,7 +8,7 @@ interface AuthContextValue {
   profile: ParticipantItem | null;
   loading: boolean;
   socket: Socket | null;
-  refreshMe: () => Promise<void>;
+  refreshMe: () => Promise<AuthUser | null>;
   logout: () => Promise<void>;
 }
 
@@ -20,14 +20,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [socket, setSocket] = useState<Socket | null>(null);
 
-  const refreshMe = useCallback(async () => {
+  const refreshMe = useCallback(async (): Promise<AuthUser | null> => {
     try {
       const data = await api<{ user: AuthUser; profile: ParticipantItem | null }>("/api/auth/me");
       setUser(data.user);
       setProfile(data.profile);
+      return data.user;
     } catch {
       setUser(null);
       setProfile(null);
+      return null;
     } finally {
       setLoading(false);
     }

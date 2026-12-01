@@ -15,14 +15,22 @@ A full-stack competitive programming auction platform with 10 owner accounts, Ka
 ```bash
 npm install
 cp .env.example .env
-# Add your Supabase DATABASE_URL and Cloudinary credentials to .env
-# Run supabase/schema.sql in your Supabase SQL Editor
-npm run seed
+# Leave DATABASE_URL blank to use the local PGlite database (no Supabase required)
+# Set a private ADMIN_PASSWORD in .env before bootstrapping.
+npm run bootstrap:admin
 npm run dev
 ```
 
 - Frontend: `http://localhost:5173`
 - Backend: `http://localhost:4000` (`GET /api/health`)
+- Local database files are stored in `.pglite-data/` and are excluded from Git.
+- Platform profile syncing is disabled by default for offline development; enable it with `PLATFORM_SYNC_ENABLED=true` when needed.
+
+## Account Portals
+
+- `/login` offers Participant, Team Owner, and Admin sign-in portals.
+- Participant registration is open while the event allows registration. Team Owner registration requires an email pre-approved by an Admin.
+- Admin sign-up is intentionally disabled. Provision the first Admin with `npm run bootstrap:admin` after setting a private `ADMIN_PASSWORD`; Admins manage the event from `/admin`.
 
 ## Scripts
 
@@ -32,7 +40,7 @@ npm run dev
 - `npm run lint` — Run ESLint (includes design-token restrictions)
 - `npm run check:design` — Verify zero banned styling patterns
 - `npm test` — Run Vitest integration suite
-- `npm run seed` — Seed dev admin, 10 owners, 10 participants, and queued auctions
+- `npm run bootstrap:admin` — Create the initial admin account from `.env` (does not seed demo data)
 
 ## Deployment
 

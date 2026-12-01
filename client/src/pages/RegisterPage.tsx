@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { CODING_PLATFORMS } from "../lib/platforms";
@@ -10,7 +10,10 @@ type SignupRole = "PARTICIPANT" | "OWNER";
 export function RegisterPage() {
   const { refreshMe } = useAuth();
   const navigate = useNavigate();
-  const [role, setRole] = useState<SignupRole>("PARTICIPANT");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [role, setRole] = useState<SignupRole>(
+    searchParams.get("portal")?.toUpperCase() === "OWNER" ? "OWNER" : "PARTICIPANT"
+  );
   const [form, setForm] = useState({
     name: "",
     email: "",
@@ -39,8 +42,12 @@ export function RegisterPage() {
         method: "POST",
         body: JSON.stringify(payload),
       });
-      await refreshMe();
-      navigate(role === "OWNER" ? "/dashboard" : "/profile");
+      const user = await refreshMe();
+      if (!user) {
+        setError("Your account was created, but this browser could not verify the session. Sign in to continue.");
+        return;
+      }
+      navigate(user.role === "OWNER" ? "/dashboard" : "/profile");
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Registration failed");
     } finally {
@@ -60,7 +67,7 @@ export function RegisterPage() {
 
         <div className="mt-4 grid grid-cols-2 gap-1 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface-secondary)] p-1 text-xs font-medium">
           <Link
-            to="/login"
+            to={`/login?portal=${role.toLowerCase()}`}
             className="rounded-[var(--radius-sm)] py-1.5 text-center text-[var(--text-muted)] hover:text-[var(--text-primary)]"
           >
             Sign in
@@ -79,6 +86,7 @@ export function RegisterPage() {
               variant={role === "PARTICIPANT" ? "primary" : "secondary"}
               onClick={() => {
                 setRole("PARTICIPANT");
+                setSearchParams({ portal: "participant" }, { replace: true });
                 setError("");
               }}
             >
@@ -90,6 +98,7 @@ export function RegisterPage() {
               variant={role === "OWNER" ? "primary" : "secondary"}
               onClick={() => {
                 setRole("OWNER");
+                setSearchParams({ portal: "owner" }, { replace: true });
                 setError("");
               }}
             >
@@ -101,6 +110,12 @@ export function RegisterPage() {
               Owner signup requires your email to be pre-registered by an Admin. Your wallet and team slot are activated automatically.
             </p>
           )}
+          <p className="mt-2 text-xs text-[var(--text-muted)]">
+            Admin sign-up is restricted.{" "}
+            <Link to="/admin/login" className="font-medium text-[var(--text-primary)] underline underline-offset-2">
+              Admin sign in
+            </Link>
+          </p>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3">
@@ -185,7 +200,7 @@ export function RegisterPage() {
 
         <div className="mt-4 border-t border-[var(--border-hairline)] pt-4 text-center text-xs text-[var(--text-muted)]">
           Already registered?{" "}
-          <Link to="/login" className="font-medium text-[var(--text-primary)] underline">
+          <Link to={`/login?portal=${role.toLowerCase()}`} className="font-medium text-[var(--text-primary)] underline">
             Sign in
           </Link>
         </div>

@@ -17,10 +17,18 @@ import { ProfilePage } from "./pages/ProfilePage";
 import { AdminPage } from "./pages/AdminPage";
 import type { UserRole } from "./lib/types";
 
-function Protected({ children, roles }: { children: ReactNode; roles?: UserRole[] }) {
+function Protected({
+  children,
+  roles,
+  loginPath = "/login",
+}: {
+  children: ReactNode;
+  roles?: UserRole[];
+  loginPath?: string;
+}) {
   const { user, loading } = useAuth();
   if (loading) return <LoadingState label="Authenticating" />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to={loginPath} replace />;
   if (roles && !roles.includes(user.role)) return <Navigate to="/dashboard" replace />;
   return <AppShell>{children}</AppShell>;
 }
@@ -32,6 +40,7 @@ export function App() {
         <AuthProvider>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/admin/login" element={<Navigate to="/login?portal=admin" replace />} />
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/dashboard" element={<Protected><DashboardPage /></Protected>} />
             <Route path="/players" element={<Protected><PlayersPage /></Protected>} />
@@ -41,7 +50,10 @@ export function App() {
             <Route path="/wallet" element={<Protected roles={["OWNER"]}><WalletPage /></Protected>} />
             <Route path="/activity" element={<Protected><ActivityPage /></Protected>} />
             <Route path="/profile" element={<Protected roles={["PARTICIPANT"]}><ProfilePage /></Protected>} />
-            <Route path="/admin" element={<Protected roles={["ADMIN"]}><AdminPage /></Protected>} />
+            <Route
+              path="/admin"
+              element={<Protected roles={["ADMIN"]} loginPath="/admin/login"><AdminPage /></Protected>}
+            />
             <Route path="*" element={<Navigate to="/dashboard" replace />} />
           </Routes>
         </AuthProvider>
