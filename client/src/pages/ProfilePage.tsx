@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent, type ChangeEvent } from "react";
-import { Upload, RefreshCw } from "lucide-react";
+import { Upload, RefreshCw, ExternalLink } from "lucide-react";
 import { api, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { CODING_PLATFORMS, getPlatformProfileUrl } from "../lib/platforms";
 import { Button } from "../components/ui/Button";
 import { Badge } from "../components/ui/Badge";
 import { useToast } from "../components/ui/Toast";
@@ -16,6 +17,8 @@ export function ProfilePage() {
     codeforcesHandle: "",
     codechefHandle: "",
     leetcodeHandle: "",
+    hackerrankHandle: "",
+    gfgHandle: "",
     githubUsername: "",
   });
   const [saving, setSaving] = useState(false);
@@ -30,6 +33,8 @@ export function ProfilePage() {
         codeforcesHandle: profile.codeforcesHandle ?? "",
         codechefHandle: profile.codechefHandle ?? "",
         leetcodeHandle: profile.leetcodeHandle ?? "",
+        hackerrankHandle: profile.hackerrankHandle ?? "",
+        gfgHandle: profile.gfgHandle ?? "",
         githubUsername: profile.githubUsername ?? "",
       });
     }
@@ -154,22 +159,37 @@ export function ProfilePage() {
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
-          {[
-            { key: "codeforcesHandle", label: "Codeforces handle" },
-            { key: "leetcodeHandle", label: "LeetCode username" },
-            { key: "codechefHandle", label: "CodeChef handle" },
-            { key: "githubUsername", label: "GitHub username" },
-          ].map((f) => (
-            <div key={f.key}>
-              <label className="block text-xs font-medium text-[var(--text-secondary)]">{f.label}</label>
-              <input
-                type="text"
-                value={form[f.key as keyof typeof form]}
-                onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
-                className="mt-1 h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-hairline)] px-3 font-mono text-sm focus:border-[var(--color-near-black)] focus:outline-none"
-              />
-            </div>
-          ))}
+          {CODING_PLATFORMS.map((p) => {
+            const val = form[p.key];
+            const url = getPlatformProfileUrl(val, p.platform);
+            return (
+              <div key={p.key}>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                    {p.label}
+                  </label>
+                  {url && (
+                    <a
+                      href={url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-primary)] underline"
+                    >
+                      <span>Open</span>
+                      <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
+                    </a>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={val}
+                  placeholder={p.placeholder}
+                  onChange={(e) => setForm({ ...form, [p.key]: e.target.value })}
+                  className="mt-1 h-9 w-full rounded-[var(--radius-md)] border border-[var(--border-hairline)] px-3 font-mono text-xs focus:border-[var(--color-near-black)] focus:outline-none"
+                />
+              </div>
+            );
+          })}
         </div>
 
         <div className="flex justify-end pt-2">

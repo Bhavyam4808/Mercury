@@ -1,8 +1,15 @@
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, ExternalLink } from "lucide-react";
 import type { ParticipantItem } from "../lib/types";
+import { CODING_PLATFORMS, getPlatformProfileUrl } from "../lib/platforms";
 import { Badge } from "./ui/Badge";
 
 export function ParticipantHeader({ participant }: { participant: ParticipantItem }) {
+  const links = CODING_PLATFORMS.map((p) => {
+    const handle = participant[p.key];
+    const url = participant.platformLinks?.[p.platform] ?? getPlatformProfileUrl(handle, p.platform);
+    return url ? { label: p.shortLabel, url, handle } : null;
+  }).filter((item): item is { label: string; url: string; handle: string | undefined } => Boolean(item));
+
   return (
     <div className="flex flex-col justify-between gap-4 rounded-[var(--radius-lg)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 sm:flex-row sm:items-center">
       <div className="flex items-center gap-4">
@@ -39,6 +46,22 @@ export function ParticipantHeader({ participant }: { participant: ParticipantIte
           </div>
           {participant.bio && (
             <p className="mt-2 max-w-2xl text-sm text-[var(--text-secondary)]">{participant.bio}</p>
+          )}
+          {links.length > 0 && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {links.map((item) => (
+                <a
+                  key={item.label}
+                  href={item.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-secondary)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--color-near-black)]"
+                >
+                  <span>{item.label}</span>
+                  <ExternalLink className="h-3 w-3 text-[var(--text-muted)]" strokeWidth={1.5} />
+                </a>
+              ))}
+            </div>
           )}
         </div>
       </div>

@@ -1,3 +1,5 @@
+import { ExternalLink } from "lucide-react";
+import { getPlatformProfileUrl } from "../../lib/platforms";
 import { Badge } from "./Badge";
 
 interface RatingCardProps {
@@ -24,6 +26,7 @@ export function RatingCard({
   isMockData,
 }: RatingCardProps) {
   const unavailable = syncStatus === "UNAVAILABLE" || syncStatus === "ERROR";
+  const profileUrl = getPlatformProfileUrl(handle, platform);
 
   return (
     <div className="rounded-[var(--radius-lg)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5">
@@ -36,7 +39,21 @@ export function RatingCard({
       </div>
 
       <div className="mt-1 font-mono text-xs text-[var(--text-muted)]">
-        {handle ? `@${handle}` : "No handle linked"}
+        {profileUrl ? (
+          <a
+            href={profileUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-[var(--text-primary)] underline"
+          >
+            <span>@{handle}</span>
+            <ExternalLink className="h-3 w-3" strokeWidth={1.5} />
+          </a>
+        ) : handle ? (
+          `@${handle}`
+        ) : (
+          "No handle linked"
+        )}
       </div>
 
       {unavailable ? (

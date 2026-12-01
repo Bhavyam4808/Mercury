@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS participant_profiles (
   codechef_handle TEXT NOT NULL DEFAULT '',
   leetcode_handle TEXT NOT NULL DEFAULT '',
   github_username TEXT NOT NULL DEFAULT '',
+  hackerrank_handle TEXT NOT NULL DEFAULT '',
+  gfg_handle TEXT NOT NULL DEFAULT '',
   enrollment_number TEXT NOT NULL DEFAULT '',
   branch TEXT NOT NULL DEFAULT '',
   year INT,
@@ -40,6 +42,8 @@ CREATE TABLE IF NOT EXISTS participant_profiles (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+ALTER TABLE participant_profiles ADD COLUMN IF NOT EXISTS hackerrank_handle TEXT NOT NULL DEFAULT '';
+ALTER TABLE participant_profiles ADD COLUMN IF NOT EXISTS gfg_handle TEXT NOT NULL DEFAULT '';
 ALTER TABLE participant_profiles ADD COLUMN IF NOT EXISTS enrollment_number TEXT NOT NULL DEFAULT '';
 ALTER TABLE participant_profiles ADD COLUMN IF NOT EXISTS branch TEXT NOT NULL DEFAULT '';
 ALTER TABLE participant_profiles ADD COLUMN IF NOT EXISTS year INT;
@@ -51,7 +55,7 @@ CREATE INDEX IF NOT EXISTS idx_participants_owner ON participant_profiles(owner_
 CREATE TABLE IF NOT EXISTS platform_stats (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   participant_id UUID NOT NULL REFERENCES participant_profiles(id) ON DELETE CASCADE,
-  platform TEXT NOT NULL CONSTRAINT platform_stats_platform_check CHECK (platform IN ('CODEFORCES', 'CODECHEF', 'LEETCODE', 'GITHUB', 'HACKERRANK', 'OTHER')),
+  platform TEXT NOT NULL CONSTRAINT platform_stats_platform_check CHECK (platform IN ('CODEFORCES', 'CODECHEF', 'LEETCODE', 'GITHUB', 'HACKERRANK', 'GEEKSFORGEEKS', 'OTHER')),
   handle TEXT NOT NULL DEFAULT '',
   profile_url TEXT NOT NULL DEFAULT '',
   current_rating INT,
@@ -188,6 +192,21 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_logs(timestamp DESC);
 
+CREATE TABLE IF NOT EXISTS owner_invites (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  email TEXT NOT NULL UNIQUE,
+  owner_name TEXT NOT NULL DEFAULT '',
+  owner_number INT UNIQUE CHECK (owner_number BETWEEN 1 AND 10),
+  initial_balance INT CHECK (initial_balance IS NULL OR initial_balance >= 0),
+  invited_by UUID REFERENCES users(id) ON DELETE SET NULL,
+  claimed_user_id UUID UNIQUE REFERENCES users(id) ON DELETE SET NULL,
+  claimed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_owner_invites_email_lower ON owner_invites (LOWER(email));
+
 CREATE TABLE IF NOT EXISTS auction_activity (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   auction_id UUID REFERENCES auctions(id) ON DELETE CASCADE,
@@ -258,6 +277,12 @@ CREATE TRIGGER set_updated_at_event_settings
   FOR EACH ROW
   EXECUTE FUNCTION update_updated_at_column();
 
+DROP TRIGGER IF EXISTS set_updated_at_owner_invites ON owner_invites;
+CREATE TRIGGER set_updated_at_owner_invites
+  BEFORE UPDATE ON owner_invites
+  FOR EACH ROW
+  EXECUTE FUNCTION update_updated_at_column();
+
 -- Append-only / immutability guards for financial ledger, audit log, and accepted bid facts
 CREATE OR REPLACE FUNCTION prevent_append_only_update()
 RETURNS TRIGGER AS $$
@@ -307,6 +332,7 @@ ALTER TABLE users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE participant_profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform_stats ENABLE ROW LEVEL SECURITY;
 ALTER TABLE owner_wallets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE owner_invites ENABLE ROW LEVEL SECURITY;
 ALTER TABLE auctions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE bids ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wallet_transactions ENABLE ROW LEVEL SECURITY;
