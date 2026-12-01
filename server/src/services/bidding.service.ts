@@ -15,6 +15,7 @@ export interface BidRow {
   participant_id: string;
   owner_id: string;
   amount: number;
+  bid_sequence?: number;
   timestamp: string;
   status: string;
   idempotency_key: string;
@@ -208,10 +209,10 @@ export async function placeBid(input: PlaceBidInput): Promise<PlaceBidResult> {
     const bidSequence = Number(seqRes.rows[0]?.count ?? 0) + 1;
 
     const bidRes = await tx.query<BidRow>(
-      `INSERT INTO bids (auction_id, participant_id, owner_id, amount, status, idempotency_key)
-       VALUES ($1, $2, $3, $4, 'ACCEPTED', $5)
+      `INSERT INTO bids (auction_id, participant_id, owner_id, amount, bid_sequence, status, idempotency_key)
+       VALUES ($1, $2, $3, $4, $5, 'ACCEPTED', $6)
        RETURNING *`,
-      [auction.id, auction.participant_id, teamId, amountKp, idempotencyKey]
+      [auction.id, auction.participant_id, teamId, amountKp, bidSequence, idempotencyKey]
     );
     const bid = bidRes.rows[0];
 

@@ -184,6 +184,7 @@ router.get("/:id", requireAuth, async (req, res, next) => {
       bids: bidRows.map((b) => ({
         id: b.id,
         auctionId: b.auction_id,
+        bidSequence: b.bid_sequence,
         amount: b.amount,
         timestamp: b.timestamp,
         status: b.status,
@@ -212,6 +213,7 @@ router.get("/:id/bids", requireAuth, async (req, res, next) => {
       items: rows.map((b) => ({
         id: b.id,
         auctionId: b.auction_id,
+        bidSequence: b.bid_sequence,
         amount: b.amount,
         timestamp: b.timestamp,
         status: b.status,

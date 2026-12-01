@@ -3,6 +3,7 @@ import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
 import { env } from "./config/env.js";
+import { query } from "./config/db.js";
 import { errorHandler } from "./middleware/error.js";
 import { globalApiLimiter, requestIdMiddleware } from "./middleware/rate-limit.js";
 import authRoutes from "./routes/auth.js";
@@ -41,6 +42,15 @@ export function createApp() {
 
   app.get("/api/health", (_req, res) => {
     res.json({ status: "ok", service: "kaizen-server", timestamp: new Date().toISOString() });
+  });
+
+  app.get("/api/ready", async (_req, res) => {
+    try {
+      await query("SELECT 1");
+      res.json({ status: "ready", database: "connected", timestamp: new Date().toISOString() });
+    } catch {
+      res.status(503).json({ status: "not_ready", database: "disconnected" });
+    }
   });
 
   // Versioned v1 API
