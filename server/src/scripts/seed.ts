@@ -100,14 +100,15 @@ async function seed() {
 
   await query(
     `INSERT INTO event_settings (key, event_name, event_status, auction_enabled, initial_owner_kp, default_starting_bid, minimum_increment, auction_duration_seconds)
-     VALUES ('singleton', 'KAIZEN Competitive Intelligence & Auction Arena', 'LIVE_AUCTION', TRUE, 25000, 500, 100, 60)`
+     VALUES ('singleton', 'KAIZEN Competitive Intelligence & Auction Arena', 'LIVE_AUCTION', TRUE, 25000, 500, $1, $2)`,
+    [env.auctionMinBidIncrementKp, env.auctionDefaultDurationSeconds]
   );
 
   const adminHash = await bcrypt.hash(env.adminPassword, 10);
   const { rows: adminRows } = await query<{ id: string }>(
     `INSERT INTO users (name, email, password_hash, role, is_active)
      VALUES ($1, $2, $3, 'ADMIN', TRUE) RETURNING id`,
-    [env.adminName, env.adminEmail, adminHash]
+    [env.adminName, env.adminEmail.trim().toLowerCase(), adminHash]
   );
   const adminId = adminRows[0].id;
 
@@ -213,8 +214,8 @@ async function seed() {
 
     await query(
       `INSERT INTO auctions (participant_id, status, starting_bid, current_bid, minimum_increment, duration_seconds, queue_order)
-       VALUES ($1, 'SCHEDULED', 500, 0, 100, 60, $2)`,
-      [profId, i + 1]
+       VALUES ($1, 'SCHEDULED', 500, 0, $2, $3, $4)`,
+      [profId, env.auctionMinBidIncrementKp, env.auctionDefaultDurationSeconds, i + 1]
     );
   }
 

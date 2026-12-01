@@ -48,7 +48,8 @@ export async function adjustWalletBalance(
   delta: number,
   reason: string,
   actorId: string,
-  type: WalletTxType = "ADMIN_ADJUSTMENT"
+  type: WalletTxType = "ADMIN_ADJUSTMENT",
+  idempotencyKey?: string
 ) {
   return withTransaction(async (tx) => {
     const { rows } = await tx.query<WalletRow>(
@@ -57,6 +58,16 @@ export async function adjustWalletBalance(
     );
     const wallet = rows[0];
     if (!wallet) throw new AppError("Owner wallet not found", 404);
+
+    if (idempotencyKey) {
+      const existing = await tx.query<{ id: string }>(
+        "SELECT id FROM wallet_transactions WHERE owner_id = $1 AND idempotency_key = $2",
+        [ownerId, idempotencyKey]
+      );
+      if (existing.rows[0]) {
+        return wallet;
+      }
+    }
 
     const nextBalance = wallet.balance + delta;
     if (nextBalance < wallet.reserved_balance) {
@@ -70,9 +81,19 @@ export async function adjustWalletBalance(
 
     await tx.query(
       `INSERT INTO wallet_transactions (
-         owner_id, type, amount, previous_balance, new_balance, previous_reserved, new_reserved, actor_id, reason, status
-       ) VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, 'COMPLETED')`,
-      [ownerId, type, delta, wallet.balance, nextBalance, wallet.reserved_balance, actorId, reason]
+         owner_id, type, amount, previous_balance, new_balance, previous_reserved, new_reserved, actor_id, reason, idempotency_key, status
+       ) VALUES ($1, $2, $3, $4, $5, $6, $6, $7, $8, $9, 'COMPLETED')`,
+      [
+        ownerId,
+        type,
+        delta,
+        wallet.balance,
+        nextBalance,
+        wallet.reserved_balance,
+        actorId,
+        reason,
+        idempotencyKey ?? null,
+      ]
     );
 
     return updated.rows[0];
@@ -206,4 +227,141 @@ export async function settleWinningBid(params: {
   );
 
   return wallet;
+}
+
+export interface WalletDiscrepancy {
+  ownerId: string;
+  ownerName: string;
+  issues: string[];
+  wallet: {
+    balance: number;
+    reservedBalance: number;
+    totalSpent: number;
+    acquiredCount: number;
+  };
+  expected: {
+    ledgerBalance: number;
+    ledgerReserved: number;
+    liveAuctionsReserved: number;
+    ledgerSpent: number;
+    soldSpent: number;
+    soldCount: number;
+  };
+}
+
+export interface WalletReconciliationReport {
+  consistent: boolean;
+  checkedOwners: number;
+  checkedAt: string;
+  discrepancies: WalletDiscrepancy[];
+}
+
+/** Reconcile every owner wallet against immutable wallet_transactions, live auctions, and sold profiles. */
+export async function reconcileWallets(): Promise<WalletReconciliationReport> {
+  const { rows } = await query<{
+    owner_id: string;
+    owner_name: string;
+    balance: number;
+    reserved_balance: number;
+    total_spent: number;
+    acquired_count: number;
+    ledger_balance: number;
+    ledger_reserved: number;
+    ledger_spent: number;
+    live_reserved: number;
+    sold_count: number;
+    sold_spent: number;
+  }>(
+    `SELECT
+       w.owner_id,
+       u.name AS owner_name,
+       w.balance,
+       w.reserved_balance,
+       w.total_spent,
+       w.acquired_count,
+       COALESCE(tx.ledger_balance, 0)::int AS ledger_balance,
+       COALESCE(tx.ledger_reserved, 0)::int AS ledger_reserved,
+       COALESCE(tx.ledger_spent, 0)::int AS ledger_spent,
+       COALESCE(la.live_reserved, 0)::int AS live_reserved,
+       COALESCE(pp.sold_count, 0)::int AS sold_count,
+       COALESCE(pp.sold_spent, 0)::int AS sold_spent
+     FROM owner_wallets w
+     JOIN users u ON u.id = w.owner_id
+     LEFT JOIN (
+       SELECT
+         owner_id,
+         SUM(CASE WHEN status = 'COMPLETED' AND type IN ('INITIAL_ALLOCATION', 'ADMIN_ADJUSTMENT', 'AUCTION_SETTLEMENT') THEN amount ELSE 0 END) AS ledger_balance,
+         SUM(CASE WHEN status = 'COMPLETED' AND type = 'BID_DEDUCTION' THEN amount WHEN status = 'COMPLETED' AND type = 'REFUND' THEN -amount WHEN status = 'COMPLETED' AND type = 'AUCTION_SETTLEMENT' THEN amount ELSE 0 END) AS ledger_reserved,
+         SUM(CASE WHEN status = 'COMPLETED' AND type = 'AUCTION_SETTLEMENT' THEN -amount ELSE 0 END) AS ledger_spent
+       FROM wallet_transactions
+       GROUP BY owner_id
+     ) tx ON tx.owner_id = w.owner_id
+     LEFT JOIN (
+       SELECT current_bidder_id AS owner_id, SUM(current_bid) AS live_reserved
+       FROM auctions
+       WHERE status IN ('LIVE', 'PAUSED') AND current_bidder_id IS NOT NULL
+       GROUP BY current_bidder_id
+     ) la ON la.owner_id = w.owner_id
+     LEFT JOIN (
+       SELECT owner_id, COUNT(*) AS sold_count, COALESCE(SUM(acquired_price), 0) AS sold_spent
+       FROM participant_profiles
+       WHERE auction_status = 'SOLD' AND owner_id IS NOT NULL
+       GROUP BY owner_id
+     ) pp ON pp.owner_id = w.owner_id
+     ORDER BY u.owner_number ASC NULLS LAST, u.name ASC`
+  );
+
+  const discrepancies: WalletDiscrepancy[] = [];
+  for (const r of rows) {
+    const issues: string[] = [];
+    if (r.balance < 0 || r.reserved_balance < 0 || r.reserved_balance > r.balance) {
+      issues.push("Wallet balance invariants violated");
+    }
+    if (r.balance !== r.ledger_balance) {
+      issues.push(`balance (${r.balance}) != ledger_balance (${r.ledger_balance})`);
+    }
+    if (r.reserved_balance !== r.ledger_reserved) {
+      issues.push(`reserved_balance (${r.reserved_balance}) != ledger_reserved (${r.ledger_reserved})`);
+    }
+    if (r.reserved_balance !== r.live_reserved) {
+      issues.push(`reserved_balance (${r.reserved_balance}) != live_auctions_reserved (${r.live_reserved})`);
+    }
+    if (r.total_spent !== r.ledger_spent) {
+      issues.push(`total_spent (${r.total_spent}) != ledger_spent (${r.ledger_spent})`);
+    }
+    if (r.total_spent !== r.sold_spent) {
+      issues.push(`total_spent (${r.total_spent}) != sold_profiles_spent (${r.sold_spent})`);
+    }
+    if (r.acquired_count !== r.sold_count) {
+      issues.push(`acquired_count (${r.acquired_count}) != sold_profiles_count (${r.sold_count})`);
+    }
+    if (issues.length > 0) {
+      discrepancies.push({
+        ownerId: r.owner_id,
+        ownerName: r.owner_name,
+        issues,
+        wallet: {
+          balance: r.balance,
+          reservedBalance: r.reserved_balance,
+          totalSpent: r.total_spent,
+          acquiredCount: r.acquired_count,
+        },
+        expected: {
+          ledgerBalance: r.ledger_balance,
+          ledgerReserved: r.ledger_reserved,
+          liveAuctionsReserved: r.live_reserved,
+          ledgerSpent: r.ledger_spent,
+          soldSpent: r.sold_spent,
+          soldCount: r.sold_count,
+        },
+      });
+    }
+  }
+
+  return {
+    consistent: discrepancies.length === 0,
+    checkedOwners: rows.length,
+    checkedAt: new Date().toISOString(),
+    discrepancies,
+  };
 }

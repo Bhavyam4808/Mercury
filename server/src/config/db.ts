@@ -1,8 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Pool, type QueryResultRow } from "pg";
 import { PGlite } from "@electric-sql/pglite";
 import { env } from "./env.js";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
 export interface DbClient {
   query<T extends QueryResultRow = Record<string, unknown>>(
@@ -32,7 +35,7 @@ export async function connectDB(): Promise<void> {
     const dataDir =
       env.nodeEnv === "test"
         ? undefined
-        : path.resolve(process.cwd(), ".pglite-data");
+        : path.resolve(REPO_ROOT, ".pglite-data");
     pglite = new PGlite(dataDir);
     await pglite.waitReady;
     await ensureSchema();
@@ -41,6 +44,7 @@ export async function connectDB(): Promise<void> {
 
 export async function ensureSchema(): Promise<void> {
   const candidates = [
+    path.resolve(REPO_ROOT, "supabase/schema.sql"),
     path.resolve(process.cwd(), "supabase/schema.sql"),
     path.resolve(process.cwd(), "../supabase/schema.sql"),
   ];

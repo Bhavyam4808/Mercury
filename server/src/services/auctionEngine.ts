@@ -1,8 +1,48 @@
-import { query, withTransaction } from "../config/db.js";
+import { query, withTransaction, type DbClient } from "../config/db.js";
 import { AppError } from "../middleware/error.js";
 import { getEventSettings, recordAudit } from "./settingsService.js";
 import { reserveBidEscrow, settleWinningBid } from "./walletService.js";
 import { emitAuctionEvent } from "../socket.js";
+
+export type AuctionActivityType =
+  | "AUCTION_STARTED"
+  | "PLAYER_PRESENTED"
+  | "BID_PLACED"
+  | "BID_COUNTDOWN"
+  | "PLAYER_SOLD"
+  | "PLAYER_UNSOLD"
+  | "AUCTION_PAUSED"
+  | "AUCTION_RESUMED"
+  | "AUCTION_CANCELLED"
+  | "AUCTION_COMPLETED";
+
+export async function recordAuctionActivity(
+  params: {
+    auctionId?: string | null;
+    participantId?: string | null;
+    ownerId?: string | null;
+    activityType: AuctionActivityType;
+    message: string;
+    metadata?: Record<string, unknown>;
+  },
+  client?: DbClient
+): Promise<void> {
+  const exec = client ?? { query };
+  await exec.query(
+    `INSERT INTO auction_activity (auction_id, participant_id, owner_id, activity_type, message, metadata)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+    [
+      params.auctionId ?? null,
+      params.participantId ?? null,
+      params.ownerId ?? null,
+      params.activityType,
+      params.message,
+      JSON.stringify(params.metadata ?? {}),
+    ]
+  );
+}
+
+const countdownEmitted = new Map<string, string>();
 
 export interface AuctionRow {
   id: string;
@@ -27,6 +67,7 @@ export interface BidRow {
   participant_id: string;
   owner_id: string;
   amount: number;
+  bid_sequence: number;
   timestamp: string;
   status: string;
   idempotency_key: string;
@@ -48,15 +89,6 @@ export async function placeBid(params: {
     throw new AppError("Auctions are currently disabled by admin", 403);
   }
 
-  const existingRes = await query<BidRow>(
-    "SELECT * FROM bids WHERE auction_id = $1 AND owner_id = $2 AND idempotency_key = $3",
-    [auctionId, ownerId, idempotencyKey]
-  );
-  if (existingRes.rows[0]) {
-    const auctionRes = await query<AuctionRow>("SELECT * FROM auctions WHERE id = $1", [auctionId]);
-    return { auction: auctionRes.rows[0], bid: existingRes.rows[0], deduplicated: true };
-  }
-
   const txResult = await withTransaction(async (tx) => {
     const auctionRes = await tx.query<AuctionRow>(
       "SELECT * FROM auctions WHERE id = $1 FOR UPDATE",
@@ -64,6 +96,20 @@ export async function placeBid(params: {
     );
     const auction = auctionRes.rows[0];
     if (!auction) throw new AppError("Auction not found", 404);
+
+    const existingRes = await tx.query<BidRow>(
+      "SELECT * FROM bids WHERE auction_id = $1 AND owner_id = $2 AND idempotency_key = $3",
+      [auctionId, ownerId, idempotencyKey]
+    );
+    if (existingRes.rows[0]) {
+      return {
+        auction,
+        bid: existingRes.rows[0],
+        previousBidderId: null as string | null,
+        deduplicated: true,
+      };
+    }
+
     if (auction.status !== "LIVE") {
       throw new AppError(`Auction is ${auction.status}, bidding is closed`, 400);
     }
@@ -80,6 +126,27 @@ export async function placeBid(params: {
     const participant = partRes.rows[0];
     if (!participant || participant.auction_status === "SOLD" || participant.auction_status === "WITHDRAWN") {
       throw new AppError("Participant is not eligible for bidding", 400);
+    }
+
+    const walletRes = await tx.query<{ acquired_count: number }>(
+      "SELECT acquired_count FROM owner_wallets WHERE owner_id = $1 FOR UPDATE",
+      [ownerId]
+    );
+    const wallet = walletRes.rows[0];
+    if (!wallet) {
+      throw new AppError("Owner wallet not found", 404);
+    }
+
+    const activeLeadRes = await tx.query<{ count: string }>(
+      "SELECT COUNT(*)::text AS count FROM auctions WHERE status IN ('LIVE', 'PAUSED') AND current_bidder_id = $1 AND id <> $2",
+      [ownerId, auction.id]
+    );
+    const committedRosterCount = wallet.acquired_count + Number(activeLeadRes.rows[0]?.count ?? 0);
+    if (committedRosterCount >= settings.maxParticipantsPerOwner) {
+      throw new AppError(
+        `Team limit reached (${settings.maxParticipantsPerOwner} participants per owner)`,
+        400
+      );
     }
 
     const minRequired =
@@ -101,11 +168,17 @@ export async function placeBid(params: {
       );
     }
 
+    const seqRes = await tx.query<{ next_seq: number }>(
+      "SELECT (COALESCE(MAX(bid_sequence), 0) + 1)::int AS next_seq FROM bids WHERE auction_id = $1",
+      [auction.id]
+    );
+    const bidSequence = seqRes.rows[0].next_seq;
+
     const bidRes = await tx.query<BidRow>(
-      `INSERT INTO bids (auction_id, participant_id, owner_id, amount, status, idempotency_key)
-       VALUES ($1, $2, $3, $4, 'ACCEPTED', $5)
+      `INSERT INTO bids (auction_id, participant_id, owner_id, amount, bid_sequence, status, idempotency_key)
+       VALUES ($1, $2, $3, $4, $5, 'ACCEPTED', $6)
        RETURNING *`,
-      [auction.id, auction.participant_id, ownerId, amount, idempotencyKey]
+      [auction.id, auction.participant_id, ownerId, amount, bidSequence, idempotencyKey]
     );
     const bid = bidRes.rows[0];
 
@@ -120,17 +193,9 @@ export async function placeBid(params: {
       bidId: bid.id,
     });
 
-    let nextEndsAt = new Date(auction.ends_at);
-    let extended = false;
-    if (settings.antiSnipingSettings.enabled) {
-      const remainingMs = nextEndsAt.getTime() - now.getTime();
-      if (remainingMs <= settings.antiSnipingSettings.windowSeconds * 1000) {
-        nextEndsAt = new Date(
-          nextEndsAt.getTime() + settings.antiSnipingSettings.extensionSeconds * 1000
-        );
-        extended = true;
-      }
-    }
+    const resetSeconds =
+      auction.duration_seconds > 0 ? auction.duration_seconds : settings.auctionDurationSeconds;
+    const nextEndsAt = new Date(Date.now() + resetSeconds * 1000);
 
     const updatedAuctionRes = await tx.query<AuctionRow>(
       `UPDATE auctions
@@ -140,13 +205,31 @@ export async function placeBid(params: {
       [amount, ownerId, nextEndsAt.toISOString(), auction.id]
     );
 
+    await recordAuctionActivity(
+      {
+        auctionId: auction.id,
+        participantId: auction.participant_id,
+        ownerId,
+        activityType: "BID_PLACED",
+        message: `Bid #${bidSequence}: ${amount} KP`,
+        metadata: { bidId: bid.id, bidSequence, amount, endsAt: nextEndsAt.toISOString() },
+      },
+      tx
+    );
+
     return {
       auction: updatedAuctionRes.rows[0],
       bid,
       previousBidderId,
-      extended,
+      deduplicated: false,
     };
   });
+
+  if (txResult.deduplicated) {
+    return { auction: txResult.auction, bid: txResult.bid, deduplicated: true };
+  }
+
+  countdownEmitted.delete(txResult.auction.id);
 
   const { rows: bidderRows } = await query<{ name: string; owner_number: number | null }>(
     "SELECT name, owner_number FROM users WHERE id = $1",
@@ -162,9 +245,9 @@ export async function placeBid(params: {
     currentBidderName: bidder?.name ?? "Owner",
     currentBidderNumber: bidder?.owner_number ?? null,
     endsAt: txResult.auction.ends_at,
-    extended: txResult.extended,
     bid: {
       id: txResult.bid.id,
+      bidSequence: txResult.bid.bid_sequence,
       amount: txResult.bid.amount,
       ownerId,
       ownerName: bidder?.name ?? "Owner",
@@ -236,6 +319,18 @@ export async function closeAuction(auctionId: string, actorId: string | null) {
          RETURNING *`,
         [auction.current_bidder_id, auction.current_bid, auction.id]
       );
+
+      await recordAuctionActivity(
+        {
+          auctionId: auction.id,
+          participantId: auction.participant_id,
+          ownerId: auction.current_bidder_id,
+          activityType: "PLAYER_SOLD",
+          message: `Sold to ${soldToName} for ${auction.current_bid} KP`,
+          metadata: { finalPrice: auction.current_bid, winnerId: auction.current_bidder_id },
+        },
+        tx
+      );
       return { auction: updated.rows[0], soldToName };
     }
 
@@ -245,13 +340,26 @@ export async function closeAuction(auctionId: string, actorId: string | null) {
     );
     const updated = await tx.query<AuctionRow>(
       `UPDATE auctions
-       SET status = 'COMPLETED', paused_remaining_ms = NULL, updated_at = NOW()
+       SET status = 'COMPLETED', final_price = 0, paused_remaining_ms = NULL, updated_at = NOW()
        WHERE id = $1
        RETURNING *`,
       [auction.id]
     );
+    await recordAuctionActivity(
+      {
+        auctionId: auction.id,
+        participantId: auction.participant_id,
+        ownerId: null,
+        activityType: "PLAYER_UNSOLD",
+        message: "Auction ended with no bids (UNSOLD)",
+        metadata: { finalPrice: 0 },
+      },
+      tx
+    );
     return { auction: updated.rows[0], soldToName: null };
   });
+
+  countdownEmitted.delete(txResult.auction.id);
 
   const finalAuction = txResult.auction;
   await recordAudit("AUCTION_CLOSED", actorId, "Auction", finalAuction.id, {
@@ -283,17 +391,55 @@ export async function closeAuction(auctionId: string, actorId: string | null) {
   return finalAuction;
 }
 
-export function startAuctionDeadlineTicker(): NodeJS.Timeout {
-  return setInterval(async () => {
-    try {
-      const { rows } = await query<{ id: string }>(
-        "SELECT id FROM auctions WHERE status = 'LIVE' AND ends_at <= NOW()"
-      );
-      for (const a of rows) {
-        await closeAuction(a.id, null);
+export async function processAuctionTicks(): Promise<void> {
+  const { rows: liveRows } = await query<{ id: string; ends_at: string | null }>(
+    "SELECT id, ends_at FROM auctions WHERE status = 'LIVE'"
+  );
+  const nowMs = Date.now();
+  for (const a of liveRows) {
+    if (!a.ends_at) continue;
+    const endsAtMs = new Date(a.ends_at).getTime();
+    const remainingMs = endsAtMs - nowMs;
+    if (remainingMs <= 0) {
+      emitAuctionEvent("auction:countdown", {
+        auctionId: a.id,
+        event: "COUNTDOWN_EXPIRED",
+        remainingSeconds: 0,
+        biddingDeadlineAt: a.ends_at,
+        serverTime: new Date().toISOString(),
+      });
+      await closeAuction(a.id, null);
+    } else if (remainingMs <= 3000) {
+      const remSec = Math.ceil(remainingMs / 1000);
+      const token = `${a.ends_at}:${remSec}`;
+      if (countdownEmitted.get(a.id) !== token) {
+        countdownEmitted.set(a.id, token);
+        emitAuctionEvent("auction:countdown", {
+          auctionId: a.id,
+          event: `COUNTDOWN_${remSec}`,
+          remainingSeconds: remSec,
+          biddingDeadlineAt: a.ends_at,
+          serverTime: new Date().toISOString(),
+        });
       }
+    }
+  }
+}
+
+export function startAuctionDeadlineTicker(): NodeJS.Timeout {
+  let ticking = false;
+  const runTick = async () => {
+    if (ticking) return;
+    ticking = true;
+    try {
+      await processAuctionTicks();
     } catch (err) {
       console.error("Auction ticker error:", err);
+    } finally {
+      ticking = false;
     }
-  }, 1000);
+  };
+
+  void runTick();
+  return setInterval(runTick, 500);
 }

@@ -1,13 +1,13 @@
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
-import { query, withTransaction } from "../config/db.js";
+import { query, withTransaction, type DbClient } from "../config/db.js";
 import { getEventSettings, recordAudit } from "../services/settingsService.js";
 import { requireAuth, requireRole, type AuthenticatedRequest } from "../middleware/auth.js";
 import { validateBody } from "../middleware/validate.js";
 import { AppError } from "../middleware/error.js";
-import { adjustWalletBalance, createInitialWallet } from "../services/walletService.js";
-import { closeAuction, type AuctionRow } from "../services/auctionEngine.js";
+import { adjustWalletBalance, createInitialWallet, reconcileWallets } from "../services/walletService.js";
+import { closeAuction, recordAuctionActivity, type AuctionRow } from "../services/auctionEngine.js";
 import { emitAuctionEvent } from "../socket.js";
 
 const router = Router();
@@ -103,6 +103,7 @@ router.post("/owners", validateBody(createOwnerSchema), async (req: Authenticate
 const adjustOwnerSchema = z.object({
   deltaKP: z.number().int().optional(),
   reason: z.string().trim().min(2).max(200).optional(),
+  idempotencyKey: z.string().trim().min(4).max(128).optional(),
   isActive: z.boolean().optional(),
 });
 
@@ -115,7 +116,7 @@ router.patch("/owners/:id", validateBody(adjustOwnerSchema), async (req: Authent
     const owner = rows[0];
     if (!owner) throw new AppError("Owner not found", 404);
 
-    const { deltaKP, reason, isActive } = req.body as z.infer<typeof adjustOwnerSchema>;
+    const { deltaKP, reason, idempotencyKey, isActive } = req.body as z.infer<typeof adjustOwnerSchema>;
     if (typeof isActive === "boolean") {
       await query("UPDATE users SET is_active = $1, updated_at = NOW() WHERE id = $2", [
         isActive,
@@ -126,7 +127,14 @@ router.patch("/owners/:id", validateBody(adjustOwnerSchema), async (req: Authent
 
     let wallet = null;
     if (typeof deltaKP === "number" && deltaKP !== 0) {
-      wallet = await adjustWalletBalance(owner.id, deltaKP, reason ?? "Admin adjustment", req.user!.id);
+      wallet = await adjustWalletBalance(
+        owner.id,
+        deltaKP,
+        reason ?? "Admin adjustment",
+        req.user!.id,
+        "ADMIN_ADJUSTMENT",
+        idempotencyKey
+      );
     }
 
     await recordAudit("OWNER_UPDATED", req.user!.id, "User", owner.id, { deltaKP, isActive, reason });
@@ -240,7 +248,7 @@ const createAuctionSchema = z.object({
   participantId: z.string(),
   startingBid: z.number().int().min(0).optional(),
   minimumIncrement: z.number().int().min(1).optional(),
-  durationSeconds: z.number().int().min(10).optional(),
+  durationSeconds: z.number().int().min(5).optional(),
   queueOrder: z.number().int().optional(),
 });
 
@@ -288,54 +296,79 @@ router.post("/auction/create", validateBody(createAuctionSchema), async (req: Au
   }
 });
 
+async function activateAuctionInTx(
+  tx: DbClient,
+  auctionId: string | undefined,
+  allowSimultaneous: boolean
+): Promise<AuctionRow | null> {
+  if (!allowSimultaneous) {
+    const { rows: active } = await tx.query<{ id: string }>(
+      "SELECT id FROM auctions WHERE status IN ('LIVE', 'PAUSED') LIMIT 1 FOR UPDATE"
+    );
+    if (active.length > 0) throw new AppError("Another auction is already LIVE or PAUSED", 409);
+  }
+
+  const { rows } = auctionId
+    ? await tx.query<AuctionRow>("SELECT * FROM auctions WHERE id = $1 FOR UPDATE", [auctionId])
+    : await tx.query<AuctionRow>(
+        "SELECT * FROM auctions WHERE status IN ('CREATED', 'SCHEDULED') ORDER BY queue_order ASC LIMIT 1 FOR UPDATE"
+      );
+
+  const auction = rows[0];
+  if (!auction) return null;
+  if (auction.status !== "CREATED" && auction.status !== "SCHEDULED") {
+    throw new AppError(`Cannot start auction in status ${auction.status}`, 400);
+  }
+
+  const now = new Date();
+  const endsAt = new Date(now.getTime() + auction.duration_seconds * 1000);
+  const updated = await tx.query<AuctionRow>(
+    `UPDATE auctions SET status = 'LIVE', started_at = $1, ends_at = $2, updated_at = NOW()
+     WHERE id = $3 RETURNING *`,
+    [now.toISOString(), endsAt.toISOString(), auction.id]
+  );
+  await tx.query("UPDATE participant_profiles SET auction_status = 'LIVE', updated_at = NOW() WHERE id = $1", [
+    auction.participant_id,
+  ]);
+
+  await recordAuctionActivity(
+    {
+      auctionId: auction.id,
+      participantId: auction.participant_id,
+      activityType: "PLAYER_PRESENTED",
+      message: `Auction live with ${auction.duration_seconds}s timer`,
+      metadata: { startingBid: auction.starting_bid, endsAt: endsAt.toISOString() },
+    },
+    tx
+  );
+
+  return updated.rows[0];
+}
+
 router.post("/auction/start", async (req: AuthenticatedRequest, res, next) => {
   try {
     const settings = await getEventSettings();
-    if (!settings.allowSimultaneousAuctions) {
-      const { rows: active } = await query(
-        "SELECT id FROM auctions WHERE status IN ('LIVE', 'PAUSED') LIMIT 1"
-      );
-      if (active.length > 0) throw new AppError("Another auction is already LIVE or PAUSED", 409);
-    }
-
     const auctionId = req.body?.auctionId as string | undefined;
-    const { rows } = auctionId
-      ? await query<AuctionRow>("SELECT * FROM auctions WHERE id = $1", [auctionId])
-      : await query<AuctionRow>(
-          "SELECT * FROM auctions WHERE status IN ('CREATED', 'SCHEDULED') ORDER BY queue_order ASC LIMIT 1"
-        );
 
-    const auction = rows[0];
-    if (!auction) throw new AppError("No scheduled auction found to start", 404);
-    if (auction.status !== "CREATED" && auction.status !== "SCHEDULED") {
-      throw new AppError(`Cannot start auction in status ${auction.status}`, 400);
-    }
-
-    const now = new Date();
-    const endsAt = new Date(now.getTime() + auction.duration_seconds * 1000);
-    const updated = await query<AuctionRow>(
-      `UPDATE auctions SET status = 'LIVE', started_at = $1, ends_at = $2, updated_at = NOW()
-       WHERE id = $3 RETURNING *`,
-      [now.toISOString(), endsAt.toISOString(), auction.id]
+    const started = await withTransaction((tx) =>
+      activateAuctionInTx(tx, auctionId, settings.allowSimultaneousAuctions)
     );
-    await query("UPDATE participant_profiles SET auction_status = 'LIVE', updated_at = NOW() WHERE id = $1", [
-      auction.participant_id,
-    ]);
+    if (!started) throw new AppError("No scheduled auction found to start", 404);
 
-    await recordAudit("AUCTION_STARTED", req.user!.id, "Auction", auction.id);
+    await recordAudit("AUCTION_STARTED", req.user!.id, "Auction", started.id);
     emitAuctionEvent("auction:state", {
-      auctionId: auction.id,
+      auctionId: started.id,
       status: "LIVE",
-      endsAt: endsAt.toISOString(),
+      endsAt: started.ends_at,
     });
     emitAuctionEvent("activity:event", {
       type: "AUCTION_STARTED",
       message: "Live auction started",
-      auctionId: auction.id,
-      timestamp: now.toISOString(),
+      auctionId: started.id,
+      timestamp: started.started_at ?? new Date().toISOString(),
     });
 
-    res.json({ auction: updated.rows[0] });
+    res.json({ auction: started });
   } catch (err) {
     next(err);
   }
@@ -363,6 +396,14 @@ router.post("/auction/pause", async (req: AuthenticatedRequest, res, next) => {
     );
 
     await recordAudit("AUCTION_PAUSED", req.user!.id, "Auction", auction.id);
+    await recordAuctionActivity({
+      auctionId: auction.id,
+      participantId: auction.participant_id,
+      ownerId: req.user!.id,
+      activityType: "AUCTION_PAUSED",
+      message: "Auction paused",
+      metadata: { pausedRemainingMs: remainingMs },
+    });
     emitAuctionEvent("auction:state", {
       auctionId: auction.id,
       status: "PAUSED",
@@ -402,6 +443,14 @@ router.post("/auction/resume", async (req: AuthenticatedRequest, res, next) => {
     );
 
     await recordAudit("AUCTION_RESUMED", req.user!.id, "Auction", auction.id);
+    await recordAuctionActivity({
+      auctionId: auction.id,
+      participantId: auction.participant_id,
+      ownerId: req.user!.id,
+      activityType: "AUCTION_RESUMED",
+      message: "Auction resumed",
+      metadata: { endsAt: endsAt.toISOString() },
+    });
     emitAuctionEvent("auction:state", {
       auctionId: auction.id,
       status: "LIVE",
@@ -485,6 +534,16 @@ router.post("/auction/cancel", async (req: AuthenticatedRequest, res, next) => {
       await tx.query("UPDATE participant_profiles SET auction_status = 'AVAILABLE', updated_at = NOW() WHERE id = $1", [
         auction.participant_id,
       ]);
+      await recordAuctionActivity(
+        {
+          auctionId: auction.id,
+          participantId: auction.participant_id,
+          ownerId: req.user!.id,
+          activityType: "AUCTION_CANCELLED",
+          message: "Auction cancelled",
+        },
+        tx
+      );
       return upd.rows[0];
     });
 
@@ -499,6 +558,7 @@ router.post("/auction/cancel", async (req: AuthenticatedRequest, res, next) => {
 
 router.post("/auction/next", async (req: AuthenticatedRequest, res, next) => {
   try {
+    const settings = await getEventSettings();
     const { rows: active } = await query<{ id: string }>(
       "SELECT id FROM auctions WHERE status IN ('LIVE', 'PAUSED') LIMIT 1"
     );
@@ -506,33 +566,22 @@ router.post("/auction/next", async (req: AuthenticatedRequest, res, next) => {
       await closeAuction(active[0].id, req.user!.id);
     }
 
-    const { rows: nextRows } = await query<AuctionRow>(
-      "SELECT * FROM auctions WHERE status IN ('CREATED', 'SCHEDULED') ORDER BY queue_order ASC LIMIT 1"
+    const nextAuction = await withTransaction((tx) =>
+      activateAuctionInTx(tx, undefined, settings.allowSimultaneousAuctions)
     );
-    const nextAuction = nextRows[0];
     if (!nextAuction) {
       res.json({ auction: null, message: "No more scheduled auctions in queue" });
       return;
     }
 
-    const now = new Date();
-    const endsAt = new Date(now.getTime() + nextAuction.duration_seconds * 1000);
-    const updated = await query<AuctionRow>(
-      "UPDATE auctions SET status = 'LIVE', started_at = $1, ends_at = $2, updated_at = NOW() WHERE id = $3 RETURNING *",
-      [now.toISOString(), endsAt.toISOString(), nextAuction.id]
-    );
-    await query("UPDATE participant_profiles SET auction_status = 'LIVE', updated_at = NOW() WHERE id = $1", [
-      nextAuction.participant_id,
-    ]);
-
     await recordAudit("AUCTION_NEXT_STARTED", req.user!.id, "Auction", nextAuction.id);
     emitAuctionEvent("auction:state", {
       auctionId: nextAuction.id,
       status: "LIVE",
-      endsAt: endsAt.toISOString(),
+      endsAt: nextAuction.ends_at,
     });
 
-    res.json({ auction: updated.rows[0] });
+    res.json({ auction: nextAuction });
   } catch (err) {
     next(err);
   }
@@ -556,19 +605,12 @@ const settingsSchema = z.object({
   initialOwnerKP: z.number().int().min(0).optional(),
   defaultStartingBid: z.number().int().min(0).optional(),
   minimumIncrement: z.number().int().min(1).optional(),
-  auctionDurationSeconds: z.number().int().min(10).optional(),
+  auctionDurationSeconds: z.number().int().min(5).optional(),
   maxParticipantsPerOwner: z.number().int().min(1).optional(),
   allowSimultaneousAuctions: z.boolean().optional(),
   revealOwnerToParticipant: z.boolean().optional(),
   revealAuctionStatusToParticipant: z.boolean().optional(),
   leaderboardSortBy: z.enum(["REMAINING_KP", "ACQUIRED_COUNT", "TOTAL_SPENT"]).optional(),
-  antiSnipingSettings: z
-    .object({
-      enabled: z.boolean(),
-      windowSeconds: z.number().int().min(1),
-      extensionSeconds: z.number().int().min(1),
-    })
-    .optional(),
 });
 
 router.post("/event-settings", validateBody(settingsSchema), async (req: AuthenticatedRequest, res, next) => {
@@ -588,7 +630,6 @@ router.post("/event-settings", validateBody(settingsSchema), async (req: Authent
          reveal_owner_to_participant = COALESCE($10, reveal_owner_to_participant),
          reveal_auction_status_to_participant = COALESCE($11, reveal_auction_status_to_participant),
          leaderboard_sort_by = COALESCE($12, leaderboard_sort_by),
-         anti_sniping_settings = COALESCE($13::jsonb, anti_sniping_settings),
          updated_at = NOW()
        WHERE key = 'singleton'`,
       [
@@ -604,7 +645,6 @@ router.post("/event-settings", validateBody(settingsSchema), async (req: Authent
         b.revealOwnerToParticipant ?? null,
         b.revealAuctionStatusToParticipant ?? null,
         b.leaderboardSortBy ?? null,
-        b.antiSnipingSettings ? JSON.stringify(b.antiSnipingSettings) : null,
       ]
     );
 
@@ -616,6 +656,15 @@ router.post("/event-settings", validateBody(settingsSchema), async (req: Authent
     });
 
     res.json({ settings });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get("/kp/reconciliation", async (_req, res, next) => {
+  try {
+    const report = await reconcileWallets();
+    res.json(report);
   } catch (err) {
     next(err);
   }
@@ -644,6 +693,7 @@ router.post("/reset", async (req: AuthenticatedRequest, res, next) => {
     }
 
     await withTransaction(async (tx) => {
+      await tx.query("DELETE FROM auction_activity");
       await tx.query("DELETE FROM bids");
       await tx.query("DELETE FROM auctions");
       await tx.query("DELETE FROM wallet_transactions");

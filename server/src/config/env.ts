@@ -31,4 +31,12 @@ export const env = {
   adminName: process.env.ADMIN_NAME ?? "Kaizen Admin",
   adminEmail: process.env.ADMIN_EMAIL ?? "admin@kaizen.local",
   adminPassword: process.env.ADMIN_PASSWORD ?? "ChangeMeAdmin123!",
+  auctionDefaultDurationSeconds: Math.max(
+    5,
+    Number(process.env.AUCTION_DEFAULT_DURATION_SECONDS ?? 10) || 10
+  ),
+  auctionMinBidIncrementKp: Math.max(
+    1,
+    Number(process.env.AUCTION_MIN_BID_INCREMENT_KP ?? 100) || 100
+  ),
 };

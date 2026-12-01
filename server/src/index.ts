@@ -1,5 +1,5 @@
 import http from "node:http";
-import { connectDB } from "./config/db.js";
+import { connectDB, disconnectDB } from "./config/db.js";
 import { env } from "./config/env.js";
 import { createApp } from "./app.js";
 import { initSocket } from "./socket.js";
@@ -10,7 +10,16 @@ async function main() {
   const app = createApp();
   const httpServer = http.createServer(app);
   initSocket(httpServer);
-  startAuctionDeadlineTicker();
+  const ticker = startAuctionDeadlineTicker();
+
+  const shutdown = async () => {
+    clearInterval(ticker);
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    await disconnectDB();
+    process.exit(0);
+  };
+  process.on("SIGTERM", () => void shutdown());
+  process.on("SIGINT", () => void shutdown());
 
   httpServer.listen(env.port, () => {
     console.log(`KAIZEN server listening on http://localhost:${env.port}`);

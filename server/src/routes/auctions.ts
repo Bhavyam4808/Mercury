@@ -15,6 +15,7 @@ const bidLimiter = rateLimit({
   max: 15,
   standardHeaders: true,
   legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === "test",
   message: { error: "Too many bid requests; slow down" },
 });
 
@@ -192,6 +193,7 @@ router.get("/:id", requireAuth, async (req, res, next) => {
       bids: bidRows.map((b) => ({
         id: b.id,
         auctionId: b.auction_id,
+        bidSequence: b.bid_sequence,
         amount: b.amount,
         timestamp: b.timestamp,
         status: b.status,
@@ -220,6 +222,7 @@ router.get("/:id/bids", requireAuth, async (req, res, next) => {
       items: rows.map((b) => ({
         id: b.id,
         auctionId: b.auction_id,
+        bidSequence: b.bid_sequence,
         amount: b.amount,
         timestamp: b.timestamp,
         status: b.status,
