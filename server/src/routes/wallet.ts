@@ -1,15 +1,19 @@
 import { Router } from "express";
 import { query } from "../config/db.js";
-import { requireAuth, requireRole, type AuthenticatedRequest } from "../middleware/auth.js";
+import {
+  requireAuth,
+  requireOwnerOrAdmin,
+  resolveScopedOwnerId,
+  type AuthenticatedRequest,
+} from "../middleware/auth.js";
 
 const router = Router();
 
-router.get("/", requireAuth, requireRole("OWNER", "ADMIN"), async (req: AuthenticatedRequest, res, next) => {
+router.get("/", requireAuth, requireOwnerOrAdmin, async (req: AuthenticatedRequest, res, next) => {
   try {
-    const ownerId =
-      req.user!.role === "ADMIN" && typeof req.query.ownerId === "string"
-        ? req.query.ownerId
-        : req.user!.id;
+    const requestedOwnerId =
+      typeof req.query.ownerId === "string" ? req.query.ownerId : undefined;
+    const ownerId = resolveScopedOwnerId(req.user!, requestedOwnerId);
 
     const { rows } = await query<{
       owner_id: string;
@@ -55,13 +59,12 @@ router.get("/", requireAuth, requireRole("OWNER", "ADMIN"), async (req: Authenti
 router.get(
   "/transactions",
   requireAuth,
-  requireRole("OWNER", "ADMIN"),
+  requireOwnerOrAdmin,
   async (req: AuthenticatedRequest, res, next) => {
     try {
-      const ownerId =
-        req.user!.role === "ADMIN" && typeof req.query.ownerId === "string"
-          ? req.query.ownerId
-          : req.user!.id;
+      const requestedOwnerId =
+        typeof req.query.ownerId === "string" ? req.query.ownerId : undefined;
+      const ownerId = resolveScopedOwnerId(req.user!, requestedOwnerId);
 
       const page = Math.max(1, Number(req.query.page) || 1);
       const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25));

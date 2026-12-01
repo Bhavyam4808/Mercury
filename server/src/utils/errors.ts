@@ -1,0 +1,47 @@
+export const ERROR_CODES = {
+  UNAUTHORIZED: "UNAUTHORIZED",
+  FORBIDDEN: "FORBIDDEN",
+  AUCTION_NOT_LIVE: "AUCTION_NOT_LIVE",
+  AUCTION_PAUSED: "AUCTION_PAUSED",
+  AUCTION_COMPLETED: "AUCTION_COMPLETED",
+  PLAYER_NOT_FOUND: "PLAYER_NOT_FOUND",
+  PLAYER_NOT_ELIGIBLE: "PLAYER_NOT_ELIGIBLE",
+  BID_TOO_LOW: "BID_TOO_LOW",
+  INSUFFICIENT_KP: "INSUFFICIENT_KP",
+  BID_DEADLINE_EXPIRED: "BID_DEADLINE_EXPIRED",
+  DUPLICATE_BID: "DUPLICATE_BID",
+  TEAM_NOT_ASSIGNED: "TEAM_NOT_ASSIGNED",
+  INVALID_AUCTION_STATE: "INVALID_AUCTION_STATE",
+  PLATFORM_SYNC_FAILED: "PLATFORM_SYNC_FAILED",
+  VALIDATION_ERROR: "VALIDATION_ERROR",
+  NOT_FOUND: "NOT_FOUND",
+  CONFLICT: "CONFLICT",
+  INTERNAL_ERROR: "INTERNAL_ERROR",
+  BAD_REQUEST: "BAD_REQUEST",
+  RATE_LIMITED: "RATE_LIMITED",
+  PAYLOAD_TOO_LARGE: "PAYLOAD_TOO_LARGE",
+  INVALID_JSON: "INVALID_JSON",
+  INVALID_INPUT: "INVALID_INPUT",
+  NOT_READY: "NOT_READY",
+} as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
+
+export class AppError extends Error {
+  statusCode: number;
+  code: ErrorCode;
+  details?: unknown;
+
+  constructor(
+    message: string,
+    statusCode = 400,
+    code: ErrorCode = ERROR_CODES.BAD_REQUEST,
+    details?: unknown
+  ) {
+    super(message);
+    this.name = "AppError";
+    this.statusCode = statusCode;
+    this.code = code;
+    this.details = details;
+  }
+}

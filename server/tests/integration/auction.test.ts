@@ -3,16 +3,15 @@ import { beforeAll, afterAll, beforeEach, describe, expect, it } from "vitest";
 import request from "supertest";
 import { io as ioClient } from "socket.io-client";
 import bcrypt from "bcryptjs";
-import { connectDB, disconnectDB, query } from "../src/config/db.js";
-import { createApp } from "../src/app.js";
-import { initSocket } from "../src/socket.js";
-import { createInitialWallet } from "../src/services/walletService.js";
+import { connectDB, disconnectDB, query } from "../../src/config/db.js";
+import { createApp } from "../../src/app.js";
+import { initSocket } from "../../src/socket.js";
+import { createInitialWallet } from "../../src/services/walletService.js";
 
 let app: ReturnType<typeof createApp>;
 let httpServer: http.Server;
 let baseUrl: string;
 
-let adminCookie: string;
 let owner1Cookie: string;
 let owner2Cookie: string;
 let participantCookie: string;
@@ -85,7 +84,6 @@ async function resetAndSeedTestState() {
     return res.headers["set-cookie"][0].split(";")[0];
   };
 
-  adminCookie = await login("admin@test.local");
   owner1Cookie = await login("o1@test.local");
   owner2Cookie = await login("o2@test.local");
   participantCookie = await login("p1@test.local");
@@ -157,10 +155,10 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
       .send({ amount: 500, idempotencyKey: "pre-1" });
     expect(preBid.status).toBe(400);
 
-    // Admin starts auction
+    // Owner starts auction
     const startRes = await request(app)
       .post("/api/admin/auction/start")
-      .set("Cookie", adminCookie)
+      .set("Cookie", owner1Cookie)
       .send({ auctionId });
     expect(startRes.status).toBe(200);
 
@@ -222,8 +220,8 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
     expect(w2Reserved.body.wallet.reservedBalance).toBe(700);
     expect(w2Reserved.body.wallet.availableBalance).toBe(4300);
 
-    // Admin pauses auction; bid must fail while paused
-    await request(app).post("/api/admin/auction/pause").set("Cookie", adminCookie).send({ auctionId });
+    // Owner pauses auction; bid must fail while paused
+    await request(app).post("/api/admin/auction/pause").set("Cookie", owner1Cookie).send({ auctionId });
     const pausedBid = await request(app)
       .post(`/api/auctions/${auctionId}/bid`)
       .set("Cookie", owner1Cookie)
@@ -231,10 +229,10 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
     expect(pausedBid.status).toBe(400);
 
     // Resume and close auction
-    await request(app).post("/api/admin/auction/resume").set("Cookie", adminCookie).send({ auctionId });
+    await request(app).post("/api/admin/auction/resume").set("Cookie", owner1Cookie).send({ auctionId });
     const closeRes = await request(app)
       .post("/api/admin/auction/close")
-      .set("Cookie", adminCookie)
+      .set("Cookie", owner1Cookie)
       .send({ auctionId });
     expect(closeRes.status).toBe(200);
     expect(closeRes.body.auction.status).toBe("COMPLETED");
@@ -256,7 +254,7 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
   });
 
   it("handles concurrent bids safely without double reservation", async () => {
-    await request(app).post("/api/admin/auction/start").set("Cookie", adminCookie).send({ auctionId });
+    await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
 
     const [r1, r2] = await Promise.all([
       request(app)
@@ -278,7 +276,7 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
   });
 
   it("rejects bids after auction deadline and triggers anti-sniping extension", async () => {
-    await request(app).post("/api/admin/auction/start").set("Cookie", adminCookie).send({ auctionId });
+    await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
 
     // Set ends_at to 5 seconds from now (within 10s anti-sniping window)
     const soon = new Date(Date.now() + 5000).toISOString();
@@ -303,7 +301,7 @@ describe("KAIZEN Auction Platform Integration Tests", () => {
   });
 
   it("broadcasts authenticated realtime Socket.IO events on bid", async () => {
-    await request(app).post("/api/admin/auction/start").set("Cookie", adminCookie).send({ auctionId });
+    await request(app).post("/api/admin/auction/start").set("Cookie", owner1Cookie).send({ auctionId });
 
     const socket = ioClient(baseUrl, {
       extraHeaders: { Cookie: owner1Cookie },
